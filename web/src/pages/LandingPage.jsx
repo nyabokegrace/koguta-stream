@@ -1,69 +1,85 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight } from 'lucide-react'
+import {
+  ArrowRight,
+  BookOpen,
+  FileText,
+  PlayCircle,
+  Smartphone,
+  ShieldCheck,
+  Clock,
+  RotateCcw,
+} from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import { UnitVisualBanner } from '../components/AcademyGraphics'
 import { useAuth } from '../context/AuthContext'
 import api from '../lib/api'
+import { formatDuration } from '../data/mockData'
 
-const FALLBACK_UNITS = [
-  { code: 'ATP 100', title: 'Civil Litigation', price_kes: 3500 },
-  { code: 'ATP 101', title: 'Criminal Litigation', price_kes: 3500 },
-  { code: 'ATP 102', title: 'Probate and Administration', price_kes: 3500 },
-  { code: 'ATP 103', title: 'Legal Writing and Drafting', price_kes: 3500 },
-  { code: 'ATP 104', title: 'Trial Advocacy', price_kes: 3500 },
-  { code: 'ATP 105', title: 'Professional Ethics', price_kes: 3500 },
-  { code: 'ATP 106', title: 'Legal Practice Management', price_kes: 3500 },
-  { code: 'ATP 107', title: 'Conveyancing', price_kes: 3500 },
-  { code: 'ATP 108', title: 'Commercial Transactions', price_kes: 3500 },
+const STEPS = [
+  { num: '01', icon: BookOpen, title: 'Pick Units', caption: 'Choose any ATP 100–108 unit' },
+  { num: '02', icon: Smartphone, title: 'Pay via M-PESA', caption: 'Instant 180-day unlock' },
+  { num: '03', icon: PlayCircle, title: 'Stream & Revise', caption: 'HD classes + PDF notes' },
 ]
 
 export default function LandingPage() {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, switchRole, resetDemo } = useAuth()
+  const navigate = useNavigate()
 
-  const { data: units } = useQuery({
+  const { data: units = [] } = useQuery({
     queryKey: ['public-units'],
     queryFn: async () => {
-      try {
-        const res = await api.get('/api/public/units')
-        return res.data.units?.length ? res.data.units : FALLBACK_UNITS
-      } catch {
-        return FALLBACK_UNITS
-      }
+      const res = await api.get('/api/public/units')
+      return res.data.units || []
     },
-    staleTime: 5 * 60 * 1000,
   })
 
-  const displayUnits = units || FALLBACK_UNITS
+  const totalLessons = units.reduce((sum, u) => sum + (u.lesson_count || 0), 0)
+
+  const handleOpenAdmin = () => {
+    switchRole('admin')
+    navigate('/admin')
+  }
 
   return (
-    <div className="min-h-screen bg-white text-[#2B1B17]">
-      {/* Navbar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-[#EFEBE9]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+    <div className="min-h-screen bg-[#FAF7F5] text-[#2B1B17]">
+      {/* Header */}
+      <header className="sticky top-11 z-30 bg-white/90 backdrop-blur-md border-b border-[#EFEBE9]">
+        <div className="w-full px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-4">
           <Link to="/">
-            <BrandLogo />
+            <BrandLogo subtitle />
           </Link>
 
           <div className="flex items-center gap-2.5">
             {isAuthenticated ? (
-              <Link
-                to="/dashboard"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4E342E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#3E2723] transition-colors"
-              >
-                <span>Dashboard</span>
-                <ArrowRight className="h-4 w-4" />
-              </Link>
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenAdmin}
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-white px-4 py-2 text-xs font-semibold text-[#5D4037] hover:text-[#3E2723] hover:bg-[#FAF7F5] transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Siwolo Admin</span>
+                </button>
+                <Link
+                  to="/dashboard"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#2B1B17] transition-colors"
+                >
+                  <span>Dashboard</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </>
             ) : (
               <>
                 <Link
                   to="/login"
-                  className="rounded-lg px-3.5 py-2 text-sm font-medium text-[#4E342E] hover:bg-[#EFEBE9] transition-colors"
+                  className="rounded-full px-4 py-2 text-sm font-medium text-[#5D4037] hover:bg-[#EFEBE9] transition-colors"
                 >
-                  Log In
+                  Sign In
                 </Link>
                 <Link
                   to="/register"
-                  className="rounded-lg bg-[#4E342E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#3E2723] transition-colors"
+                  className="rounded-full bg-[#3E2723] px-5 py-2 text-sm font-semibold text-white hover:bg-[#2B1B17] transition-colors"
                 >
                   Register
                 </Link>
@@ -73,79 +89,207 @@ export default function LandingPage() {
         </div>
       </header>
 
-      {/* Clean Hero */}
-      <section className="max-w-5xl mx-auto px-4 sm:px-6 pt-16 pb-14 border-b border-[#EFEBE9]">
-        <div className="max-w-xl space-y-5">
-          <p className="text-xs font-semibold uppercase tracking-widest text-[#795548]">
-            KSL ATP 100 – 108
-          </p>
-          <h1 className="text-4xl sm:text-5xl font-bold text-[#3E2723] tracking-tight leading-[1.12]">
-            KSL Bar Exam Video Revision
-          </h1>
-          <p className="text-base text-[#6D4C41]">
-            Recorded lectures and PDF notes for every ATP unit. Pay per unit via M-PESA.
-          </p>
-          <div className="flex items-center gap-3 pt-2">
-            <Link
-              to={isAuthenticated ? '/dashboard' : '/register'}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#4E342E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#3E2723] transition-colors"
-            >
-              <span>{isAuthenticated ? 'Open Dashboard' : 'Get Started'}</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-            {!isAuthenticated && (
-              <Link
-                to="/login"
-                className="rounded-lg border border-[#D7CCC8] bg-white px-5 py-2.5 text-sm font-semibold text-[#4E342E] hover:bg-[#EFEBE9] transition-colors"
-              >
-                Log In
-              </Link>
-            )}
+      {/* Visual Hero */}
+      <section className="relative bg-white border-b border-[#EFEBE9] bg-academy-pattern">
+        <div className="w-full px-5 sm:px-8 lg:px-12 py-12 sm:py-16 lg:py-20">
+          <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Copy */}
+            <div className="lg:col-span-6 space-y-6">
+              <span className="inline-flex items-center gap-2 rounded-full bg-[#FAF7F5] border border-[#D7CCC8] px-3.5 py-1 font-mono text-[11px] font-semibold tracking-wider text-[#5D4037] uppercase">
+                Kenya School of Law &bull; ATP 100–108
+              </span>
+
+              <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.5rem] font-semibold text-[#3E2723] tracking-tight leading-[1.06]">
+                Pass the KSL Bar with clarity.
+              </h1>
+
+              <p className="text-base sm:text-lg text-[#5D4037] leading-relaxed max-w-md">
+                Recorded lectures and PDF notes by Adv. Siwolo Koguta. Unlock per unit via M-PESA.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <Link
+                  to="/dashboard"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#3E2723] px-6 py-3.5 text-sm font-semibold text-white hover:bg-[#2B1B17] shadow-sm transition-all hover:shadow-md"
+                >
+                  <span>Explore Dashboard</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleOpenAdmin}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#D7CCC8] bg-white px-5 py-3.5 text-sm font-semibold text-[#3E2723] hover:bg-[#FAF7F5] transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="h-4 w-4 text-[#8D6E63]" />
+                  <span>Admin View</span>
+                </button>
+              </div>
+
+              {/* Compact Metric Chips */}
+              <div className="flex flex-wrap items-center gap-6 pt-3">
+                <div>
+                  <p className="font-serif text-2xl font-bold text-[#3E2723]">
+                    {units.length || 9}
+                  </p>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#8D6E63]">
+                    ATP Units
+                  </p>
+                </div>
+                <div className="h-8 w-px bg-[#EFEBE9]" />
+                <div>
+                  <p className="font-serif text-2xl font-bold text-[#3E2723]">
+                    {totalLessons || 36}+
+                  </p>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#8D6E63]">
+                    HD Classes
+                  </p>
+                </div>
+                <div className="h-8 w-px bg-[#EFEBE9]" />
+                <div>
+                  <p className="font-serif text-2xl font-bold text-[#3E2723]">180d</p>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#8D6E63]">
+                    Per Unlock
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Bespoke Editorial Graphic */}
+            <div className="lg:col-span-6">
+              <div className="relative rounded-3xl overflow-hidden bg-[#FAF7F5] border border-[#EFEBE9] shadow-xl">
+                <img
+                  src="/images/hero-academy.jpg"
+                  alt="Koguta Academy — Legal Revision Platform"
+                  className="w-full h-full object-cover aspect-[4/3]"
+                />
+                {/* Minimal Floating Pill */}
+                <div className="absolute bottom-4 left-4 right-4 sm:right-auto rounded-2xl bg-white/95 backdrop-blur-md border border-[#EFEBE9] px-4 py-3 shadow-lg flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-[#3E2723] text-white flex items-center justify-center shrink-0">
+                    <PlayCircle className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-serif text-sm font-bold text-[#3E2723] leading-tight">
+                      From KES 3,000 / unit
+                    </p>
+                    <p className="text-[11px] text-[#8D6E63]">
+                      M-PESA STK push &bull; Zero subscriptions
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Clean ATP Unit Grid */}
-      <section className="max-w-5xl mx-auto px-4 sm:px-6 py-14">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-lg font-bold text-[#3E2723]">Available Units</h2>
-          <span className="text-xs font-medium text-[#8D6E63]">
-            {displayUnits.length} KSL ATP Units
-          </span>
+      {/* Crisp 3-Step Strip */}
+      <section className="w-full px-5 sm:px-8 lg:px-12 py-10">
+        <div className="grid sm:grid-cols-3 gap-4">
+          {STEPS.map((step) => {
+            const Icon = step.icon
+            return (
+              <div
+                key={step.num}
+                className="rounded-2xl bg-white border border-[#EFEBE9] px-5 py-4 flex items-center gap-4 shadow-2xs"
+              >
+                <div className="h-11 w-11 rounded-xl bg-[#FAF7F5] border border-[#EFEBE9] flex items-center justify-center text-[#3E2723] shrink-0">
+                  <Icon className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-[#C59B6D]">
+                      {step.num}
+                    </span>
+                    <h2 className="font-serif text-base font-bold text-[#3E2723]">
+                      {step.title}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#8D6E63] mt-0.5">{step.caption}</p>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* Visual KSL ATP 100 - 108 Grid */}
+      <section className="w-full px-5 sm:px-8 lg:px-12 pb-16">
+        <div className="flex items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[#8D6E63]">
+              Curriculum
+            </p>
+            <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#3E2723] mt-0.5">
+              ATP 100 – 108 Units
+            </h2>
+          </div>
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#3E2723] hover:text-[#5D4037]"
+          >
+            <span>Open Dashboard</span>
+            <ArrowRight className="h-4 w-4" />
+          </Link>
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {displayUnits.map((unit) => (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {units.map((unit) => (
             <Link
-              key={unit.code}
-              to={isAuthenticated ? '/dashboard' : '/register'}
-              className="group rounded-xl bg-white border border-[#D7CCC8] p-5 hover:border-[#4E342E] transition-colors flex flex-col justify-between gap-4"
+              key={unit.id}
+              to="/dashboard"
+              className="group rounded-2xl bg-white border border-[#EFEBE9] hover:border-[#8D6E63] overflow-hidden shadow-2xs hover:shadow-md transition-all flex flex-col"
             >
-              <div className="flex items-center justify-between">
-                <span className="rounded-md bg-[#4E342E] px-2 py-0.5 text-xs font-semibold text-white">
-                  {unit.code}
-                </span>
-                <span className="text-sm font-bold text-[#3E2723]">
-                  KES {Number(unit.price_kes || 3500).toLocaleString()}
-                </span>
-              </div>
+              <UnitVisualBanner
+                code={unit.code}
+                compact
+                rightBadge={
+                  <span className="rounded-full bg-white/95 border border-[#EFEBE9] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#3E2723]">
+                    KES {Number(unit.price_kes).toLocaleString()}
+                  </span>
+                }
+              />
 
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#3E2723]">
-                  {unit.title}
-                </h3>
-                <ArrowRight className="h-4 w-4 text-[#8D6E63] group-hover:text-[#3E2723] group-hover:translate-x-0.5 transition-all shrink-0" />
+              <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-lg font-bold text-[#3E2723] group-hover:text-[#5D4037] transition-colors">
+                    {unit.title}
+                  </h3>
+                  <p className="text-xs text-[#8D6E63] mt-1 line-clamp-2">
+                    {unit.description || unit.tagline}
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-[#EFEBE9] flex items-center justify-between text-[11px] text-[#5D4037]">
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <Clock className="h-3.5 w-3.5 text-[#8D6E63]" />
+                    {unit.lesson_count} classes &bull; {formatDuration(unit.total_duration_seconds)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#3E2723]">
+                    <FileText className="h-3.5 w-3.5 text-[#8D6E63]" />
+                    PDFs
+                  </span>
+                </div>
               </div>
             </Link>
           ))}
         </div>
       </section>
 
-      {/* Minimal Footer */}
-      <footer className="border-t border-[#EFEBE9]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 flex items-center justify-between text-xs text-[#8D6E63]">
-          <span className="font-semibold text-[#4E342E]">Koguta Academy</span>
-          <span>&copy; {new Date().getFullYear()}</span>
+      {/* Clean Footer */}
+      <footer className="bg-white border-t border-[#EFEBE9]">
+        <div className="w-full px-5 sm:px-8 lg:px-12 py-5 flex items-center justify-between text-xs text-[#8D6E63]">
+          <span className="font-serif font-bold text-[#3E2723]">Koguta Academy</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={resetDemo}
+              className="inline-flex items-center gap-1.5 font-medium text-[#5D4037] hover:text-[#3E2723] cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Demo</span>
+            </button>
+            <span>&copy; {new Date().getFullYear()}</span>
+          </div>
         </div>
       </footer>
     </div>

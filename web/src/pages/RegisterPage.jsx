@@ -43,68 +43,76 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-white flex flex-col items-center justify-center px-4 py-12">
-      <div className="w-full max-w-sm space-y-6">
-        <div className="flex justify-center">
+    <div className="min-h-screen w-full bg-white grid md:grid-cols-12">
+      <div className="hidden md:block md:col-span-6 lg:col-span-7 relative bg-[#3E2723]">
+        <img
+          src="/images/hero-academy.jpg"
+          alt="Koguta Academy"
+          className="w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#231714]/85 via-[#231714]/20 to-transparent p-10 flex flex-col justify-between">
+          <Link to="/">
+            <BrandLogo light />
+          </Link>
+          <p className="font-serif text-3xl font-semibold text-white leading-snug max-w-md">
+            ATP 100–108 video revision &amp; notes.
+          </p>
+        </div>
+      </div>
+
+      <div className="md:col-span-6 lg:col-span-5 bg-[#FAF7F5] px-6 sm:px-12 lg:px-16 py-12 flex flex-col justify-center">
+        <div className="md:hidden mb-8">
           <Link to="/">
             <BrandLogo />
           </Link>
         </div>
 
-        <div className="rounded-xl bg-white border border-[#D7CCC8] p-7">
-          <h1 className="text-xl font-bold text-[#3E2723] text-center mb-5">
-            Create Account
-          </h1>
+        <h1 className="font-serif text-3xl font-bold text-[#3E2723]">Create Account</h1>
+        <p className="text-xs text-[#8D6E63] mt-1 mb-5">
+          Start revising for the KSL Bar Exams.
+        </p>
 
-          {error && (
-            <div className="mb-4 rounded-lg border border-[#4E342E] bg-[#EFEBE9] px-3 py-2.5 text-xs text-[#3E2723]">
-              {error}
-            </div>
-          )}
+        {error && (
+          <div className="mb-4 rounded-xl border border-[#5D4037] bg-white px-3.5 py-2.5 text-xs text-[#3E2723]">
+            {error}
+          </div>
+        )}
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          <div>
+            <label htmlFor="fullName" className="block text-xs font-semibold text-[#5D4037] mb-1">
+              Full Name
+            </label>
+            <input
+              id="fullName"
+              type="text"
+              required
+              minLength={2}
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Mercy Njoroge"
+              className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="email" className="block text-xs font-semibold text-[#5D4037] mb-1">
+              Email
+            </label>
+            <input
+              id="email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@kslstudent.ac.ke"
+              className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label
-                htmlFor="fullName"
-                className="block text-xs font-semibold text-[#4E342E] mb-1"
-              >
-                Full Name
-              </label>
-              <input
-                id="fullName"
-                type="text"
-                required
-                minLength={2}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Wanjiku Mwangi"
-                className="w-full rounded-lg border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#4E342E] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="email"
-                className="block text-xs font-semibold text-[#4E342E] mb-1"
-              >
-                Email
-              </label>
-              <input
-                id="email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full rounded-lg border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#4E342E] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="password"
-                className="block text-xs font-semibold text-[#4E342E] mb-1"
-              >
+              <label htmlFor="password" className="block text-xs font-semibold text-[#5D4037] mb-1">
                 Password
               </label>
               <input
@@ -114,17 +122,14 @@ export default function RegisterPage() {
                 minLength={8}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min. 8 characters"
-                className="w-full rounded-lg border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#4E342E] focus:outline-none"
+                placeholder="Min. 8 chars"
+                className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
               />
             </div>
 
             <div>
-              <label
-                htmlFor="confirmPassword"
-                className="block text-xs font-semibold text-[#4E342E] mb-1"
-              >
-                Confirm Password
+              <label htmlFor="confirmPassword" className="block text-xs font-semibold text-[#5D4037] mb-1">
+                Confirm
               </label>
               <input
                 id="confirmPassword"
@@ -133,37 +138,34 @@ export default function RegisterPage() {
                 minLength={8}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repeat password"
-                className="w-full rounded-lg border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#4E342E] focus:outline-none"
+                placeholder="Repeat"
+                className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
               />
             </div>
+          </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full mt-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#4E342E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#3E2723] transition-colors disabled:opacity-70 cursor-pointer"
-            >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <>
-                  <span>Register</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
-          </form>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-full bg-[#3E2723] px-5 py-3 text-sm font-semibold text-white hover:bg-[#2B1B17] transition-colors disabled:opacity-70 cursor-pointer"
+          >
+            {submitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <>
+                <span>Register</span>
+                <ArrowRight className="h-4 w-4" />
+              </>
+            )}
+          </button>
+        </form>
 
-          <p className="mt-5 text-center text-xs text-[#6D4C41]">
-            Have an account?{' '}
-            <Link
-              to="/login"
-              className="font-semibold text-[#3E2723] underline underline-offset-4"
-            >
-              Log In
-            </Link>
-          </p>
-        </div>
+        <p className="mt-6 text-xs text-[#8D6E63]">
+          Have an account?{' '}
+          <Link to="/login" className="font-semibold text-[#3E2723] underline underline-offset-4">
+            Sign In
+          </Link>
+        </p>
       </div>
     </div>
   )

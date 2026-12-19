@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect } from 'react'
+import { createContext, useContext } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import api from '../lib/api'
+import api, { resetDemoState, switchDemoRole } from '../lib/api'
 import { useToast } from './ToastContext'
 
 const AuthContext = createContext(null)
@@ -27,40 +27,20 @@ export function AuthProvider({ children }) {
       }
     },
     retry: false,
-    staleTime: 2 * 60 * 1000,
+    staleTime: 5 * 60 * 1000,
   })
-
-  useEffect(() => {
-    const handleSessionConflict = (event) => {
-      queryClient.setQueryData(['auth', 'me'], null)
-      queryClient.removeQueries({ queryKey: ['units'] })
-      toast({
-        title: 'Signed out automatically',
-        description:
-          event.detail ||
-          'Your account was opened on another device. Only one active device is permitted at a time.',
-        variant: 'error',
-        duration: 7000,
-      })
-    }
-
-    window.addEventListener('koguta:session-conflict', handleSessionConflict)
-    return () => {
-      window.removeEventListener('koguta:session-conflict', handleSessionConflict)
-    }
-  }, [queryClient, toast])
 
   const login = async (credentials) => {
     const res = await api.post('/api/auth/login', credentials)
     queryClient.setQueryData(['auth', 'me'], res.data.user)
-    queryClient.invalidateQueries({ queryKey: ['units'] })
+    queryClient.invalidateQueries()
     return res.data.user
   }
 
   const register = async (payload) => {
     const res = await api.post('/api/auth/register', payload)
     queryClient.setQueryData(['auth', 'me'], res.data.user)
-    queryClient.invalidateQueries({ queryKey: ['units'] })
+    queryClient.invalidateQueries()
     return res.data.user
   }
 
@@ -69,8 +49,40 @@ export function AuthProvider({ children }) {
       await api.post('/api/auth/logout')
     } finally {
       queryClient.setQueryData(['auth', 'me'], null)
-      queryClient.clear()
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
     }
+  }
+
+  const switchRole = (role) => {
+    const nextUser = switchDemoRole(role)
+    queryClient.setQueryData(['auth', 'me'], nextUser)
+    queryClient.invalidateQueries()
+    toast({
+      title:
+        role === 'admin'
+          ? 'Switched to Admin View (Siwolo)'
+          : 'Switched to Student View',
+      description:
+        role === 'admin'
+          ? 'Upload class recordings, edit ATP units, and manage student access.'
+          : `Browsing as ${nextUser?.full_name || 'Wanjiku Mwangi'}.`,
+      variant: 'info',
+    })
+    return nextUser
+  }
+
+  const resetDemo = () => {
+    const fresh = resetDemoState()
+    const freshUser =
+      fresh.users.find((u) => u.id === fresh.currentUserId) || null
+    queryClient.setQueryData(['auth', 'me'], freshUser)
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
+    queryClient.invalidateQueries()
+    toast({
+      title: 'Demo state reset',
+      description: 'All unlocks, uploaded recordings, unit edits, and progress restored.',
+      variant: 'success',
+    })
   }
 
   return (
@@ -83,6 +95,8 @@ export function AuthProvider({ children }) {
         login,
         register,
         logout,
+        switchRole,
+        resetDemo,
         refetchUser: refetch,
       }}
     >

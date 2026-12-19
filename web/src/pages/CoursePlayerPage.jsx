@@ -7,39 +7,89 @@ import {
   Circle,
   ChevronLeft,
   ChevronRight,
-  FileDown,
+  FileText,
   PanelRightClose,
   PanelRightOpen,
   PlayCircle,
   Lock,
   Loader2,
+  BookMarked,
+  Video,
+  Sparkles,
+  ShieldCheck,
 } from 'lucide-react'
+import { ProgressRing } from '../components/AcademyGraphics'
+import NotesPreviewModal from '../components/NotesPreviewModal'
+import MpesaCheckoutModal from '../components/MpesaCheckoutModal'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import api from '../lib/api'
+import { formatDuration } from '../data/mockData'
+
+const WATERMARK_CORNERS = [
+  'top-5 left-5',
+  'top-5 right-5',
+  'bottom-14 right-5',
+  'bottom-14 left-5',
+]
+
+function isEmbedUrl(url) {
+  if (!url) return false
+  return /(iframe\.mediadelivery\.net|youtube\.com\/embed|youtu\.be|player\.vimeo\.com)/i.test(
+    url
+  )
+}
 
 export default function CoursePlayerPage() {
   const { unitId } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
   const { toast } = useToast()
   const queryClient = useQueryClient()
 
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [activeLessonId, setActiveLessonId] = useState(searchParams.get('lesson') || '')
+  const [watermarkCornerIdx, setWatermarkCornerIdx] = useState(0)
+  const [videoError, setVideoError] = useState(false)
+  const [infoTab, setInfoTab] = useState('overview') // 'overview' | 'authorities'
+  const [notesModalOpen, setNotesModalOpen] = useState(false)
+  const [showUnlockModal, setShowUnlockModal] = useState(false)
+
+  // Shift watermark across corners periodically
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setWatermarkCornerIdx((prev) => (prev + 1) % WATERMARK_CORNERS.length)
+    }, 6500)
+    return () => clearInterval(interval)
+  }, [])
 
   const {
     data: unitData,
     isLoading: unitLoading,
     error: unitError,
   } = useQuery({
-    queryKey: ['unit-lessons', unitId],
+    queryKey: ['unit-lessons', unitId, user?.id],
     queryFn: async () => {
       const res = await api.get(`/api/units/${unitId}/lessons`)
       return res.data
     },
     retry: false,
   })
+
+  // Fetch public catalog unit info as fallback when locked (403) so student can unlock via M-PESA right here
+  const { data: publicUnits = [] } = useQuery({
+    queryKey: ['public-units'],
+    queryFn: async () => {
+      const res = await api.get('/api/public/units')
+      return res.data.units || []
+    },
+    enabled: unitError?.response?.status === 403,
+  })
+
+  const lockedUnit = useMemo(
+    () => publicUnits.find((u) => u.id === unitId) || null,
+    [publicUnits, unitId]
+  )
 
   const unit = unitData?.unit
   const lessons = unitData?.lessons || []
@@ -57,6 +107,10 @@ export default function CoursePlayerPage() {
     }
   }, [lessons, activeLessonId, searchParams])
 
+  useEffect(() => {
+    setVideoError(false)
+  }, [activeLessonId])
+
   const activeIndex = useMemo(
     () => lessons.findIndex((l) => l.id === activeLessonId),
     [lessons, activeLessonId]
@@ -68,20 +122,21 @@ export default function CoursePlayerPage() {
       ? lessons[activeIndex + 1]
       : null
 
-  const {
-    data: playData,
-    isLoading: playLoading,
-    error: playError,
-  } = useQuery({
-    queryKey: ['lesson-play', activeLessonId],
+  const { data: playData, isLoading: playLoading } = useQuery({
+    queryKey: ['lesson-play', activeLessonId, user?.id],
     queryFn: async () => {
       const res = await api.get(`/api/lessons/${activeLessonId}/play`)
       return res.data
     },
-    enabled: Boolean(activeLessonId),
-    staleTime: 2 * 60 * 60 * 1000,
+    enabled: Boolean(activeLessonId && unit),
     retry: false,
   })
+
+  useEffect(() => {
+    if (playData?.lesson?.id) {
+      queryClient.invalidateQueries({ queryKey: ['units'] })
+    }
+  }, [playData?.lesson?.id, queryClient])
 
   const progressMutation = useMutation({
     mutationFn: async ({ lessonId, completed }) => {
@@ -89,18 +144,12 @@ export default function CoursePlayerPage() {
       return res.data
     },
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['unit-lessons', unitId] })
+      queryClient.invalidateQueries({ queryKey: ['unit-lessons'] })
       queryClient.invalidateQueries({ queryKey: ['units'] })
       toast({
-        title: variables.completed ? 'Marked completed' : 'Marked incomplete',
+        title: variables.completed ? 'Lecture marked as completed' : 'Marked as incomplete',
+        description: unit ? `${unit.code} progress updated live.` : undefined,
         variant: 'success',
-      })
-    },
-    onError: (err) => {
-      toast({
-        title: 'Failed to save progress',
-        description: err.response?.data?.error || 'Try again.',
-        variant: 'error',
       })
     },
   })
@@ -117,220 +166,389 @@ export default function CoursePlayerPage() {
 
   if (unitError?.response?.status === 403) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center p-6">
-        <div className="max-w-sm w-full rounded-xl border border-[#D7CCC8] p-7 text-center space-y-4">
-          <Lock className="h-8 w-8 text-[#4E342E] mx-auto" />
-          <h1 className="text-lg font-bold text-[#3E2723]">Unit Locked</h1>
-          <p className="text-xs text-[#6D4C41]">
-            Unlock this unit on your dashboard to watch lectures.
+      <div className="min-h-[calc(100vh-2.75rem)] bg-[#FAF7F5] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-3xl bg-white border border-[#EFEBE9] shadow-sm p-8 text-center space-y-4">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FAF7F5] border border-[#EFEBE9] text-[#3E2723] flex items-center justify-center">
+            <Lock className="h-5 w-5" />
+          </div>
+          <div>
+            {lockedUnit && (
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#8D6E63]">
+                {lockedUnit.code}
+              </p>
+            )}
+            <h1 className="font-serif text-2xl font-bold text-[#3E2723] mt-0.5">
+              {lockedUnit ? lockedUnit.title : 'Unit Locked'}
+            </h1>
+          </div>
+          <p className="text-xs sm:text-sm text-[#6D4C41] leading-relaxed">
+            {lockedUnit
+              ? `Unlock 180-day access to all ${lockedUnit.lesson_count} lectures and PDF revision notes for KES ${Number(lockedUnit.price_kes).toLocaleString()} via M-PESA.`
+              : 'You do not currently have active access to this ATP unit. Unlock it via M-PESA on your dashboard.'}
           </p>
-          <Link
-            to="/dashboard"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4E342E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E2723]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Dashboard</span>
-          </Link>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
+            {lockedUnit && (
+              <button
+                type="button"
+                onClick={() => setShowUnlockModal(true)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#3E2723] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17] cursor-pointer"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>Unlock via M-PESA</span>
+              </button>
+            )}
+            <Link
+              to="/dashboard"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-[#D7CCC8] bg-white px-5 py-2.5 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Dashboard</span>
+            </Link>
+          </div>
         </div>
+
+        {showUnlockModal && lockedUnit && (
+          <MpesaCheckoutModal
+            unit={lockedUnit}
+            onClose={() => {
+              setShowUnlockModal(false)
+              queryClient.invalidateQueries({ queryKey: ['unit-lessons'] })
+            }}
+          />
+        )}
       </div>
     )
   }
 
+  if (unitLoading) {
+    return (
+      <div className="min-h-[calc(100vh-2.75rem)] bg-[#FAF7F5] flex items-center justify-center">
+        <Loader2 className="h-7 w-7 text-[#3E2723] animate-spin" />
+      </div>
+    )
+  }
+
+  const watermarkName = playData?.watermark?.full_name || user?.full_name || 'Student'
+  const watermarkEmail = playData?.watermark?.email || user?.email || ''
+  const embedSrc =
+    playData?.embed_url ||
+    activeLesson?.embed_url ||
+    (isEmbedUrl(playData?.video_url) ? playData?.video_url : null)
+  const videoSrc = playData?.video_url || activeLesson?.video_url
+  const isLocalBlob = Boolean(playData?.is_local_blob || videoSrc?.startsWith('blob:'))
+  const usedFallbackAfterRefresh = Boolean(playData?.used_fallback_after_refresh)
+
   return (
-    <div className="min-h-screen bg-white flex flex-col">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-[#4E342E] text-white px-4 sm:px-6 flex items-center justify-between gap-4">
+    <div className="min-h-[calc(100vh-2.75rem)] bg-[#FAF7F5] text-[#2B1B17] flex flex-col">
+      {/* Player Header */}
+      <header className="sticky top-11 z-30 h-14 bg-white/95 backdrop-blur border-b border-[#EFEBE9] px-4 sm:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <Link
             to="/dashboard"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-xs font-semibold text-white shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#EFEBE9] bg-[#FAF7F5] px-3 py-1.5 text-xs font-semibold text-[#5D4037] hover:text-[#3E2723] transition-colors shrink-0"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Back</span>
+            <span className="hidden sm:inline">Dashboard</span>
           </Link>
 
-          {unit && (
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="rounded bg-white/15 px-2 py-0.5 text-[11px] font-semibold shrink-0">
-                {unit.code}
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="rounded-md bg-[#3E2723] px-2 py-0.5 font-mono text-[10px] font-semibold text-white shrink-0">
+              {unit?.code}
+            </span>
+            <h1 className="font-serif text-sm sm:text-base font-bold text-[#3E2723] truncate">
+              {unit?.title}
+            </h1>
+            {isAdmin && (
+              <span className="hidden md:inline-flex items-center gap-1 rounded-full bg-[#FAF7F5] border border-[#D7CCC8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5D4037] shrink-0">
+                <ShieldCheck className="h-3 w-3 text-[#C59B6D]" />
+                <span>Admin Preview</span>
               </span>
-              <h1 className="text-sm font-semibold truncate">{unit.title}</h1>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSidebarOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer shrink-0"
-        >
-          {sidebarOpen ? (
-            <>
-              <PanelRightClose className="h-4 w-4" />
-              <span className="hidden sm:inline">Playlist</span>
-            </>
-          ) : (
-            <>
-              <PanelRightOpen className="h-4 w-4" />
-              <span className="hidden sm:inline">Playlist</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 text-xs text-[#8D6E63] mr-1">
+            <span className="font-mono font-semibold text-[#3E2723]">{progressPct}%</span>
+            <span>complete</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#EFEBE9] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5] cursor-pointer"
+          >
+            {sidebarOpen ? (
+              <>
+                <PanelRightClose className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Hide Syllabus</span>
+              </>
+            ) : (
+              <>
+                <PanelRightOpen className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Show Syllabus</span>
+              </>
+            )}
+          </button>
+        </div>
       </header>
 
+      {/* Theater + Syllabus */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-        {/* Player Column */}
-        <div className="flex-1 min-w-0 p-4 sm:p-6 space-y-5 max-w-5xl mx-auto w-full">
-          {unitLoading ? (
-            <div className="aspect-video w-full rounded-xl bg-[#EFEBE9] animate-pulse" />
-          ) : lessons.length === 0 ? (
-            <div className="rounded-xl border border-[#D7CCC8] p-10 text-center space-y-2">
-              <h2 className="text-base font-bold text-[#3E2723]">No Lectures Yet</h2>
-              <p className="text-xs text-[#8D6E63]">
-                Lectures for {unit?.code} will appear here once ready.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* 16:9 Bunny Stream Iframe + Floating Watermark */}
-              <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-[#1D1210] select-none">
-                {playLoading ? (
-                  <div className="absolute inset-0 flex items-center justify-center text-white">
-                    <Loader2 className="h-7 w-7 animate-spin" />
+        {/* Left Theater Column */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          {/* Deep Espresso Theater (#231714) */}
+          <div className="bg-[#231714] px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+            <div className="w-full space-y-2.5">
+              {/* Subtle Playback Source Strip */}
+              {activeLesson && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#D7CCC8]">
+                  <span className="inline-flex items-center gap-1.5 font-mono">
+                    {isLocalBlob ? (
+                      <>
+                        <Sparkles className="h-3 w-3 text-[#C59B6D]" />
+                        <span className="text-[#FAF7F5]">
+                          Playing Local Uploaded Video (blob:)
+                        </span>
+                      </>
+                    ) : embedSrc ? (
+                      <>
+                        <Video className="h-3 w-3 text-[#C59B6D]" />
+                        <span>Hosted Embed Preview</span>
+                      </>
+                    ) : usedFallbackAfterRefresh ? (
+                      <>
+                        <Video className="h-3 w-3 text-[#C59B6D]" />
+                        <span>Sample Fallback Stream (local file cleared on refresh)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Video className="h-3 w-3 text-[#C59B6D]" />
+                        <span>Adaptive HLS Stream</span>
+                      </>
+                    )}
+                  </span>
+                  <span className="hidden sm:inline font-mono text-[10px] text-[#A1887F]">
+                    DRM Watermark Active
+                  </span>
+                </div>
+              )}
+
+              <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-[#140D0B] shadow-2xl ring-1 ring-white/10">
+                {!activeLesson ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-[#D7CCC8] p-6">
+                    <PlayCircle className="h-10 w-10 mb-2 opacity-60" />
+                    <p className="font-serif text-base font-semibold text-white">
+                      No lectures yet
+                    </p>
                   </div>
-                ) : playError ? (
-                  <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-xs text-[#D7CCC8]">
-                    {playError.response?.data?.error || 'Could not load video.'}
+                ) : playLoading ? (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Loader2 className="h-8 w-8 animate-spin text-white" />
                   </div>
-                ) : playData?.embed_url ? (
+                ) : embedSrc ? (
                   <iframe
-                    key={playData.embed_url}
-                    src={playData.embed_url}
-                    title={activeLesson?.title || 'Lecture'}
-                    loading="lazy"
-                    className="absolute inset-0 h-full w-full border-0"
+                    key={embedSrc}
+                    src={embedSrc}
+                    title={activeLesson.title}
                     allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
                     allowFullScreen
+                    className="w-full h-full border-0 bg-black"
                   />
-                ) : null}
-
-                {user && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none select-none absolute z-20 animate-watermark-float rounded bg-black/25 px-2.5 py-1"
-                  >
-                    <p className="text-[11px] font-semibold text-white/40 whitespace-nowrap">
-                      {playData?.watermark?.full_name || user.full_name}
-                    </p>
-                    <p className="text-[10px] text-white/35 whitespace-nowrap">
-                      {playData?.watermark?.email || user.email}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              {/* Controls */}
-              {activeLesson && (
-                <div className="rounded-xl border border-[#D7CCC8] bg-white p-5 space-y-4">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-[11px] font-semibold text-[#8D6E63]">
-                        Lesson {activeIndex + 1} of {lessons.length}
-                      </p>
-                      <h2 className="text-lg font-bold text-[#3E2723]">
-                        {activeLesson.title}
-                      </h2>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {activeLesson.notes_pdf_url && (
-                        <a
-                          href={activeLesson.notes_pdf_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          download
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#D7CCC8] bg-white px-3.5 py-2 text-xs font-semibold text-[#4E342E] hover:bg-[#EFEBE9]"
-                        >
-                          <FileDown className="h-4 w-4" />
-                          <span>PDF Notes</span>
-                        </a>
-                      )}
-
+                ) : videoError ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#231714] text-white">
+                    <img
+                      src="/images/lecture-poster.jpg"
+                      alt=""
+                      className="absolute inset-0 w-full h-full object-cover opacity-30"
+                    />
+                    <div className="relative z-10 space-y-2">
+                      <PlayCircle className="h-11 w-11 mx-auto text-[#FAF7F5]" />
+                      <p className="font-serif text-lg font-bold">{activeLesson.title}</p>
                       <button
                         type="button"
-                        disabled={progressMutation.isPending}
-                        onClick={() =>
-                          progressMutation.mutate({
-                            lessonId: activeLesson.id,
-                            completed: !activeLesson.completed,
-                          })
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          activeLesson.completed
-                            ? 'bg-[#EFEBE9] text-[#3E2723] border border-[#4E342E]'
-                            : 'bg-[#4E342E] text-white hover:bg-[#3E2723]'
-                        }`}
+                        onClick={() => setVideoError(false)}
+                        className="rounded-full bg-white/15 hover:bg-white/25 px-4 py-1.5 text-xs font-semibold cursor-pointer"
                       >
-                        {progressMutation.isPending ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : activeLesson.completed ? (
-                          <CheckCircle2 className="h-4 w-4" />
-                        ) : (
-                          <Circle className="h-4 w-4" />
-                        )}
-                        <span>
-                          {activeLesson.completed ? 'Completed' : 'Mark Completed'}
-                        </span>
+                        Retry Video
                       </button>
                     </div>
                   </div>
+                ) : (
+                  <video
+                    key={videoSrc}
+                    src={videoSrc}
+                    poster={isLocalBlob ? undefined : '/images/lecture-poster.jpg'}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    controlsList="nodownload"
+                    onError={() => setVideoError(true)}
+                    className="w-full h-full object-contain bg-black"
+                  />
+                )}
 
-                  {activeLesson.description && (
-                    <p className="text-xs text-[#6D4C41] leading-relaxed">
-                      {activeLesson.description}
-                    </p>
-                  )}
-
-                  <div className="pt-3 border-t border-[#EFEBE9] flex items-center justify-between">
-                    <button
-                      type="button"
-                      disabled={!prevLesson}
-                      onClick={() => prevLesson && selectLesson(prevLesson.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D7CCC8] px-3.5 py-1.5 text-xs font-semibold text-[#4E342E] hover:bg-[#EFEBE9] disabled:opacity-40 cursor-pointer"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      <span>Previous</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!nextLesson}
-                      onClick={() => nextLesson && selectLesson(nextLesson.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#4E342E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3E2723] disabled:opacity-40 cursor-pointer"
-                    >
-                      <span>Next</span>
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
+                {/* Subtle Moving Student Watermark (Full Name • Email) */}
+                {activeLesson && (
+                  <div
+                    className={`pointer-events-none select-none absolute z-20 transition-all duration-1000 ease-in-out ${WATERMARK_CORNERS[watermarkCornerIdx]}`}
+                    aria-hidden="true"
+                  >
+                    <div className="rounded-lg bg-[#231714]/55 backdrop-blur-xs border border-white/10 px-3 py-1.5 text-white/65">
+                      <p className="font-mono text-[10px] sm:text-[11px] font-medium tracking-tight leading-none whitespace-nowrap">
+                        {watermarkName} &bull; {watermarkEmail}
+                      </p>
+                    </div>
                   </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Crisp Below-Player Controls & Tabbed Details */}
+          {activeLesson && (
+            <div className="w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+              {/* Title + Action Pills */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#8D6E63]">
+                    <span>
+                      Lecture {String(activeIndex + 1).padStart(2, '0')} of{' '}
+                      {String(lessons.length).padStart(2, '0')}
+                    </span>
+                    <span>&bull;</span>
+                    <span>{formatDuration(activeLesson.duration_seconds)}</span>
+                    {activeLesson.is_uploaded && (
+                      <>
+                        <span>&bull;</span>
+                        <span className="rounded-full bg-[#FAF7F5] border border-[#D7CCC8] px-2 py-0.5 text-[10px] font-semibold text-[#3E2723]">
+                          New Upload
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#3E2723] leading-snug">
+                    {activeLesson.title}
+                  </h2>
                 </div>
-              )}
-            </>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={progressMutation.isPending}
+                    onClick={() =>
+                      progressMutation.mutate({
+                        lessonId: activeLesson.id,
+                        completed: !activeLesson.completed,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      activeLesson.completed
+                        ? 'bg-[#3E2723] text-white'
+                        : 'border border-[#3E2723] bg-white text-[#3E2723] hover:bg-[#FAF7F5]'
+                    }`}
+                  >
+                    {activeLesson.completed ? (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Circle className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {activeLesson.completed ? 'Completed' : 'Mark as Completed'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setNotesModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#5D4037] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E2723] transition-colors cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>PDF Revision Notes</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Clean Tabbed Card (Overview | Authorities) */}
+              <div className="rounded-2xl bg-white border border-[#EFEBE9] overflow-hidden">
+                <div className="px-5 pt-3 border-b border-[#EFEBE9] flex items-center gap-5">
+                  <button
+                    type="button"
+                    onClick={() => setInfoTab('overview')}
+                    className={`inline-flex items-center gap-1.5 pb-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                      infoTab === 'overview'
+                        ? 'border-[#3E2723] text-[#3E2723]'
+                        : 'border-transparent text-[#8D6E63] hover:text-[#3E2723]'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Overview</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInfoTab('authorities')}
+                    className={`inline-flex items-center gap-1.5 pb-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                      infoTab === 'authorities'
+                        ? 'border-[#3E2723] text-[#3E2723]'
+                        : 'border-transparent text-[#8D6E63] hover:text-[#3E2723]'
+                    }`}
+                  >
+                    <BookMarked className="h-3.5 w-3.5" />
+                    <span>Authorities</span>
+                  </button>
+                </div>
+
+                <div className="p-5 text-sm text-[#5D4037] leading-relaxed">
+                  {infoTab === 'overview'
+                    ? activeLesson.description
+                    : activeLesson.key_authorities ||
+                      'Key Kenyan statutory sections & Superior Court cases cited in the PDF notes.'}
+                </div>
+              </div>
+
+              {/* Previous / Next Lecture Bar */}
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  disabled={!prevLesson}
+                  onClick={() => prevLesson && selectLesson(prevLesson.id)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-white px-4 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>Previous Lecture</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!nextLesson}
+                  onClick={() => nextLesson && selectLesson(nextLesson.id)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2B1B17] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span>Next Lecture</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
           )}
         </div>
 
-        {/* Collapsible Playlist */}
+        {/* Right Syllabus Sidebar */}
         {sidebarOpen && (
-          <aside className="w-full lg:w-80 shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-[#EFEBE9] flex flex-col lg:h-[calc(100vh-3.5rem)] lg:sticky lg:top-14">
-            <div className="p-4 border-b border-[#EFEBE9] space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-[#3E2723]">Playlist</span>
-                <span className="font-semibold text-[#6D4C41]">
-                  {completedCount}/{lessons.length} ({progressPct}%)
-                </span>
+          <aside className="w-full lg:w-86 shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-[#EFEBE9] flex flex-col lg:max-h-[calc(100vh-6.25rem)] lg:sticky lg:top-[6.25rem]">
+            <div className="p-5 border-b border-[#EFEBE9] space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-serif text-base font-bold text-[#3E2723]">
+                    Unit Syllabus
+                  </h2>
+                  <p className="font-mono text-[11px] text-[#8D6E63] mt-0.5">
+                    {completedCount}/{lessons.length} lectures completed
+                  </p>
+                </div>
+                <ProgressRing value={progressPct} size={42} strokeWidth={3.5} />
               </div>
               <div className="h-1.5 w-full rounded-full bg-[#EFEBE9] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#6D4C41]"
+                  className="h-full rounded-full bg-[#3E2723] transition-all duration-500 ease-out"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -344,36 +562,41 @@ export default function CoursePlayerPage() {
                     key={lesson.id}
                     type="button"
                     onClick={() => selectLesson(lesson.id)}
-                    className={`w-full text-left px-4 py-3 flex items-start gap-2.5 transition-colors cursor-pointer ${
+                    className={`w-full text-left px-5 py-3.5 flex items-start gap-3 transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-[#EFEBE9] border-l-3 border-l-[#4E342E]'
-                        : 'hover:bg-[#F8F6F5]'
+                        ? 'bg-[#FAF7F5] border-l-4 border-l-[#3E2723]'
+                        : 'hover:bg-[#FAF7F5]/60 border-l-4 border-l-transparent'
                     }`}
                   >
                     <div className="mt-0.5 shrink-0">
                       {lesson.completed ? (
-                        <CheckCircle2 className="h-4 w-4 text-[#4E342E]" />
+                        <CheckCircle2 className="h-4 w-4 text-[#3E2723]" />
                       ) : isActive ? (
-                        <PlayCircle className="h-4 w-4 text-[#3E2723]" />
+                        <PlayCircle className="h-4 w-4 text-[#C59B6D]" />
                       ) : (
                         <Circle className="h-4 w-4 text-[#D7CCC8]" />
                       )}
                     </div>
-                    <div className="min-w-0 flex-1">
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-semibold text-[#8D6E63]">
+                          {String(idx + 1).padStart(2, '0')}
+                          {lesson.is_local_blob ? ' • LOCAL' : ''}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#8D6E63]">
+                          {formatDuration(lesson.duration_seconds)}
+                        </span>
+                      </div>
                       <p
-                        className={`text-xs leading-snug ${
+                        className={`text-xs mt-0.5 leading-snug ${
                           isActive
                             ? 'font-bold text-[#3E2723]'
                             : 'font-medium text-[#5D4037]'
                         }`}
                       >
-                        {idx + 1}. {lesson.title}
+                        {lesson.title}
                       </p>
-                      {lesson.notes_pdf_url && (
-                        <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#8D6E63]">
-                          <FileDown className="h-3 w-3" /> PDF
-                        </span>
-                      )}
                     </div>
                   </button>
                 )
@@ -382,6 +605,22 @@ export default function CoursePlayerPage() {
           </aside>
         )}
       </div>
+
+      {/* PDF Revision Notes Preview & Download Modal */}
+      {notesModalOpen && activeLesson && (
+        <NotesPreviewModal
+          unit={unit}
+          lesson={activeLesson}
+          onClose={() => setNotesModalOpen(false)}
+          onDownload={() =>
+            toast({
+              title: 'Revision notes ready',
+              description: activeLesson.notes_pdf_url || `${unit?.code} PDF notes downloaded.`,
+              variant: 'success',
+            })
+          }
+        />
+      )}
     </div>
   )
 }
