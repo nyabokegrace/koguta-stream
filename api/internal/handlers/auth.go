@@ -157,6 +157,21 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 			SET active_session_id = NULL, updated_at = NOW()
 			WHERE id = $1
 		`, user.ID)
+	} else if tokenStr, err := c.Cookie(middleware.SessionCookieName); err == nil && tokenStr != "" {
+		claims := &middleware.Claims{}
+		token, parseErr := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (interface{}, error) {
+			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+				return nil, errors.New("unexpected signing method")
+			}
+			return []byte(h.cfg.JWTSecret), nil
+		})
+		if parseErr == nil && token.Valid && claims.UserID != uuid.Nil {
+			_, _ = h.db.Exec(c.Request.Context(), `
+				UPDATE users
+				SET active_session_id = NULL, updated_at = NOW()
+				WHERE id = $1 AND active_session_id = $2
+			`, claims.UserID, claims.SessionID)
+		}
 	}
 
 	c.SetSameSite(http.SameSiteLaxMode)

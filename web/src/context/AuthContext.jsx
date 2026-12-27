@@ -1,6 +1,6 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import api, { resetDemoState, switchDemoRole } from '../lib/api'
+import api, { setSessionConflictHandler } from '../lib/api'
 import { useToast } from './ToastContext'
 
 const AuthContext = createContext(null)
@@ -8,6 +8,23 @@ const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
+  const [sessionNotice, setSessionNotice] = useState('')
+
+  useEffect(() => {
+    setSessionConflictHandler((message) => {
+      const notice =
+        message || 'Your account was signed in on another device. Please sign in again.'
+      setSessionNotice(notice)
+      queryClient.setQueryData(['auth', 'me'], null)
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
+      toast({
+        title: 'Signed out on this device',
+        description: notice,
+        variant: 'error',
+      })
+    })
+    return () => setSessionConflictHandler(null)
+  }, [queryClient, toast])
 
   const {
     data: user,
@@ -18,7 +35,7 @@ export function AuthProvider({ children }) {
     queryFn: async () => {
       try {
         const res = await api.get('/api/auth/me')
-        return res.data.user
+        return res.data.user || null
       } catch (err) {
         if (err.response?.status === 401) {
           return null
@@ -32,15 +49,17 @@ export function AuthProvider({ children }) {
 
   const login = async (credentials) => {
     const res = await api.post('/api/auth/login', credentials)
+    setSessionNotice('')
     queryClient.setQueryData(['auth', 'me'], res.data.user)
-    queryClient.invalidateQueries()
+    queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
     return res.data.user
   }
 
   const register = async (payload) => {
     const res = await api.post('/api/auth/register', payload)
+    setSessionNotice('')
     queryClient.setQueryData(['auth', 'me'], res.data.user)
-    queryClient.invalidateQueries()
+    queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
     return res.data.user
   }
 
@@ -48,41 +67,10 @@ export function AuthProvider({ children }) {
     try {
       await api.post('/api/auth/logout')
     } finally {
+      setSessionNotice('')
       queryClient.setQueryData(['auth', 'me'], null)
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
     }
-  }
-
-  const switchRole = (role) => {
-    const nextUser = switchDemoRole(role)
-    queryClient.setQueryData(['auth', 'me'], nextUser)
-    queryClient.invalidateQueries()
-    toast({
-      title:
-        role === 'admin'
-          ? 'Switched to Admin View (Siwolo)'
-          : 'Switched to Student View',
-      description:
-        role === 'admin'
-          ? 'Upload class recordings, edit ATP units, and manage student access.'
-          : `Browsing as ${nextUser?.full_name || 'Wanjiku Mwangi'}.`,
-      variant: 'info',
-    })
-    return nextUser
-  }
-
-  const resetDemo = () => {
-    const fresh = resetDemoState()
-    const freshUser =
-      fresh.users.find((u) => u.id === fresh.currentUserId) || null
-    queryClient.setQueryData(['auth', 'me'], freshUser)
-    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' })
-    queryClient.invalidateQueries()
-    toast({
-      title: 'Demo state reset',
-      description: 'All unlocks, uploaded recordings, unit edits, and progress restored.',
-      variant: 'success',
-    })
   }
 
   return (
@@ -92,11 +80,11 @@ export function AuthProvider({ children }) {
         isLoading,
         isAuthenticated: Boolean(user),
         isAdmin: user?.role === 'admin',
+        sessionNotice,
+        clearSessionNotice: () => setSessionNotice(''),
         login,
         register,
         logout,
-        switchRole,
-        resetDemo,
         refetchUser: refetch,
       }}
     >

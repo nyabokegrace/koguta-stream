@@ -1,45 +1,17 @@
 package handlers
 
 import (
+	"bytes"
 	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
-	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/nyabokegrace/koguta-stream/api/internal/config"
 )
-
-func TestGenerateBunnySignedEmbedURL(t *testing.T) {
-	libraryID := "633941"
-	videoID := "abcd-1234-efgh"
-	secret := "my-token-secret"
-	expires := int64(1735689600)
-
-	url := GenerateBunnySignedEmbedURL(libraryID, videoID, secret, expires)
-
-	expectedSum := sha256.Sum256([]byte(secret + videoID + "1735689600"))
-	expectedToken := hex.EncodeToString(expectedSum[:])
-
-	if !strings.HasPrefix(url, "https://iframe.mediadelivery.net/embed/633941/abcd-1234-efgh?") {
-		t.Fatalf("unexpected embed URL prefix: %s", url)
-	}
-	if !strings.Contains(url, "token="+expectedToken) {
-		t.Fatalf("expected token %s in URL %s", expectedToken, url)
-	}
-	if !strings.Contains(url, "expires=1735689600") {
-		t.Fatalf("expected expires param in URL %s", url)
-	}
-}
-
-func TestGenerateBunnyTUSSignature(t *testing.T) {
-	sig := GenerateBunnyTUSSignature("633941", "api-key-xyz", 1735689600, "video-guid-1")
-	expectedSum := sha256.Sum256([]byte("633941api-key-xyz1735689600video-guid-1"))
-	expected := hex.EncodeToString(expectedSum[:])
-
-	if sig != expected {
-		t.Fatalf("expected %s, got %s", expected, sig)
-	}
-}
 
 func TestVerifyPaystackSignature(t *testing.T) {
 	secret := "sk_test_secret_123"
@@ -57,5 +29,70 @@ func TestVerifyPaystackSignature(t *testing.T) {
 	}
 	if VerifyPaystackSignature(body, validSig, "") {
 		t.Fatal("expected empty secret to fail")
+	}
+}
+
+func TestPaystackWebhookSignatureEnforcement(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	secret := "sk_test_webhook_secret"
+	handler := NewPaymentsHandler(nil, &config.Config{PaystackSecretKey: secret})
+
+	router := gin.New()
+	router.POST("/api/webhooks/paystack", handler.PaystackWebhook)
+
+	body := []byte(`{"event":"charge.pending","data":{"reference":"KGT-999","status":"pending"}}`)
+
+	// Missing / invalid signature -> 401
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/webhooks/paystack", bytes.NewReader(body))
+	reqBad.Header.Set("x-paystack-signature", "invalid-signature")
+	recBad := httptest.NewRecorder()
+	router.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid signature, got %d", recBad.Code)
+	}
+
+	// Valid HMAC-SHA512 signature -> 200
+	mac := hmac.New(sha512.New, []byte(secret))
+	mac.Write(body)
+	validSig := hex.EncodeToString(mac.Sum(nil))
+
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/webhooks/paystack", bytes.NewReader(body))
+	reqOK.Header.Set("x-paystack-signature", validSig)
+	recOK := httptest.NewRecorder()
+	router.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid signature, got %d", recOK.Code)
+	}
+}
+
+func TestExtractAndBuildYouTubeEmbedURL(t *testing.T) {
+	cases := []struct {
+		input string
+		id    string
+	}{
+		{"https://www.youtube.com/watch?v=dQw4w9WgXcQ", "dQw4w9WgXcQ"},
+		{"https://youtu.be/dQw4w9WgXcQ?si=abc123", "dQw4w9WgXcQ"},
+		{"https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0", "dQw4w9WgXcQ"},
+		{"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", "dQw4w9WgXcQ"},
+		{"https://www.youtube.com/shorts/dQw4w9WgXcQ", "dQw4w9WgXcQ"},
+		{"dQw4w9WgXcQ", "dQw4w9WgXcQ"},
+	}
+
+	for _, tc := range cases {
+		id, embed, ok := BuildYouTubeEmbedURL(tc.input)
+		if !ok || id != tc.id {
+			t.Fatalf("input %q: expected id=%q ok=true, got id=%q ok=%v", tc.input, tc.id, id, ok)
+		}
+		wantEmbed := "https://www.youtube-nocookie.com/embed/" + tc.id + "?rel=0&modestbranding=1"
+		if embed != wantEmbed {
+			t.Fatalf("input %q: expected embed %q, got %q", tc.input, wantEmbed, embed)
+		}
+	}
+
+	invalid := []string{"", "not-a-url", "https://vimeo.com/123456789", "https://youtube.com/watch?v=short", "https://example.com/watch?v=dQw4w9WgXcQ"}
+	for _, in := range invalid {
+		if _, _, ok := BuildYouTubeEmbedURL(in); ok {
+			t.Fatalf("expected %q to be invalid", in)
+		}
 	}
 }

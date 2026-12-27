@@ -1,41 +1,49 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Loader2, ArrowRight, GraduationCap, ShieldCheck } from 'lucide-react'
+import { Loader2, ArrowRight, AlertCircle } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 
 export default function LoginPage() {
-  const [email, setEmail] = useState('wanjiku.mwangi@kslstudent.ac.ke')
-  const [password, setPassword] = useState('KogutaDemo2026!')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const { login, switchRole } = useAuth()
+  const { user, isAdmin, login, sessionNotice, clearSessionNotice } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
   const location = useLocation()
   const redirectTo = location.state?.from?.pathname || '/dashboard'
 
+  // Redirect already-authenticated users directly to their home view
+  useEffect(() => {
+    if (user) {
+      navigate(isAdmin ? '/admin' : redirectTo, { replace: true })
+    }
+  }, [user, isAdmin, navigate, redirectTo])
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    clearSessionNotice()
     setSubmitting(true)
     try {
-      const user = await login({ email, password })
-      toast({ title: `Welcome, ${user.full_name.split(' ')[0]}`, variant: 'success' })
-      navigate(user.role === 'admin' ? '/admin' : redirectTo, { replace: true })
+      const signedInUser = await login({ email: email.trim(), password })
+      toast({
+        title: `Welcome, ${signedInUser.full_name.split(' ')[0]}`,
+        variant: 'success',
+      })
+      navigate(signedInUser.role === 'admin' ? '/admin' : redirectTo, { replace: true })
     } catch (err) {
-      setError(err.response?.data?.error || 'Invalid credentials.')
+      setError(err.response?.data?.error || err.message || 'Invalid email or password.')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleQuickDemo = (role) => {
-    switchRole(role)
-    navigate(role === 'admin' ? '/admin' : '/dashboard', { replace: true })
-  }
+  const displayError = error || sessionNotice
 
   return (
     <div className="min-h-screen w-full bg-white grid md:grid-cols-12">
@@ -66,12 +74,13 @@ export default function LoginPage() {
 
         <h1 className="font-serif text-3xl font-bold text-[#3E2723]">Sign In</h1>
         <p className="text-xs text-[#8D6E63] mt-1 mb-6">
-          Access your ATP classes &amp; PDF notes.
+          Access your ATP classes &amp; PDF notes. Single-device session protection is active.
         </p>
 
-        {error && (
-          <div className="mb-4 rounded-xl border border-[#5D4037] bg-white px-3.5 py-2.5 text-xs text-[#3E2723]">
-            {error}
+        {displayError && (
+          <div className="mb-4 rounded-xl border border-red-300 bg-white px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{displayError}</span>
           </div>
         )}
 
@@ -84,9 +93,11 @@ export default function LoginPage() {
               id="email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] focus:border-[#3E2723] focus:outline-none"
+              placeholder="you@kslstudent.ac.ke"
+              className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
             />
           </div>
 
@@ -98,9 +109,11 @@ export default function LoginPage() {
               id="password"
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] focus:border-[#3E2723] focus:outline-none"
+              placeholder="Enter your password"
+              className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
             />
           </div>
 
@@ -119,25 +132,6 @@ export default function LoginPage() {
             )}
           </button>
         </form>
-
-        <div className="mt-6 pt-5 border-t border-[#EFEBE9] grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => handleQuickDemo('student')}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EFEBE9] bg-white px-3 py-2.5 text-xs font-semibold text-[#3E2723] hover:bg-[#EFEBE9] transition-colors cursor-pointer"
-          >
-            <GraduationCap className="h-3.5 w-3.5 text-[#5D4037]" />
-            <span>Student Demo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleQuickDemo('admin')}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EFEBE9] bg-white px-3 py-2.5 text-xs font-semibold text-[#3E2723] hover:bg-[#EFEBE9] transition-colors cursor-pointer"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-[#5D4037]" />
-            <span>Siwolo Admin</span>
-          </button>
-        </div>
 
         <p className="mt-6 text-xs text-[#8D6E63]">
           New here?{' '}

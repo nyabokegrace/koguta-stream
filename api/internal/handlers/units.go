@@ -1,13 +1,8 @@
 package handlers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -34,7 +29,8 @@ func (h *UnitsHandler) ListPublicUnits(c *gin.Context) {
 			u.id, u.code, u.title, u.description, u.price_kes,
 			u.access_duration_days, u.is_active, u.sort_order,
 			u.created_at, u.updated_at,
-			COUNT(l.id) FILTER (WHERE l.status = 'ready') AS lesson_count
+			COUNT(l.id) FILTER (WHERE l.status = 'ready') AS lesson_count,
+			COALESCE(SUM(l.duration_seconds) FILTER (WHERE l.status = 'ready'), 0) AS total_duration_seconds
 		FROM units u
 		LEFT JOIN lessons l ON l.unit_id = u.id
 		WHERE u.is_active = TRUE
@@ -53,7 +49,7 @@ func (h *UnitsHandler) ListPublicUnits(c *gin.Context) {
 		if err := rows.Scan(
 			&u.ID, &u.Code, &u.Title, &u.Description, &u.PriceKES,
 			&u.AccessDurationDays, &u.IsActive, &u.SortOrder,
-			&u.CreatedAt, &u.UpdatedAt, &u.LessonCount,
+			&u.CreatedAt, &u.UpdatedAt, &u.LessonCount, &u.TotalDurationSeconds,
 		); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to parse units"})
 			return
@@ -75,6 +71,7 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 			u.access_duration_days, u.is_active, u.sort_order,
 			u.created_at, u.updated_at,
 			COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'ready') AS lesson_count,
+			COALESCE(SUM(l.duration_seconds) FILTER (WHERE l.status = 'ready'), 0) AS total_duration_seconds,
 			COUNT(DISTINCT lp.lesson_id) FILTER (WHERE lp.completed = TRUE AND l.status = 'ready') AS completed_lessons,
 			CASE WHEN e.id IS NOT NULL AND e.expires_at > NOW() THEN TRUE ELSE FALSE END AS is_enrolled,
 			e.expires_at,
@@ -100,7 +97,7 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 			&u.ID, &u.Code, &u.Title, &u.Description, &u.PriceKES,
 			&u.AccessDurationDays, &u.IsActive, &u.SortOrder,
 			&u.CreatedAt, &u.UpdatedAt,
-			&u.LessonCount, &u.CompletedLessons,
+			&u.LessonCount, &u.TotalDurationSeconds, &u.CompletedLessons,
 			&u.IsEnrolled, &u.ExpiresAt, &u.AccessSource,
 		); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read units"})
@@ -117,7 +114,7 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 	var cw models.ContinueWatching
 	err = h.db.QueryRow(c.Request.Context(), `
 		SELECT
-			l.id, l.title, u.id, u.code, u.title, lp.completed, lp.last_watched_at
+			l.id, l.title, l.duration_seconds, u.id, u.code, u.title, lp.completed, lp.last_watched_at
 		FROM lesson_progress lp
 		JOIN lessons l ON l.id = lp.lesson_id
 		JOIN units u ON u.id = l.unit_id
@@ -128,9 +125,16 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 		ORDER BY lp.last_watched_at DESC
 		LIMIT 1
 	`, user.ID, user.Role).Scan(
-		&cw.LessonID, &cw.LessonTitle, &cw.UnitID, &cw.UnitCode, &cw.UnitTitle, &cw.Completed, &cw.LastWatchedAt,
+		&cw.LessonID, &cw.LessonTitle, &cw.DurationSeconds, &cw.UnitID, &cw.UnitCode, &cw.UnitTitle, &cw.Completed, &cw.LastWatchedAt,
 	)
 	if err == nil {
+		for _, u := range units {
+			if u.ID == cw.UnitID {
+				cw.UnitCompletedLessons = u.CompletedLessons
+				cw.UnitLessonCount = u.LessonCount
+				break
+			}
+		}
 		continueWatching = &cw
 	}
 
@@ -176,7 +180,8 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 
 	rows, err := h.db.Query(c.Request.Context(), `
 		SELECT
-			l.id, l.unit_id, l.title, l.description, l.bunny_video_id,
+			l.id, l.unit_id, l.title, l.description,
+			l.video_provider,
 			l.status, l.notes_pdf_url, l.duration_seconds, l.sort_order,
 			COALESCE(lp.completed, FALSE), lp.last_watched_at,
 			l.created_at, l.updated_at
@@ -197,7 +202,8 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 	for rows.Next() {
 		var l models.Lesson
 		if err := rows.Scan(
-			&l.ID, &l.UnitID, &l.Title, &l.Description, &l.BunnyVideoID,
+			&l.ID, &l.UnitID, &l.Title, &l.Description,
+			&l.VideoProvider,
 			&l.Status, &l.NotesPDFURL, &l.DurationSeconds, &l.SortOrder,
 			&l.Completed, &l.LastWatchedAt, &l.CreatedAt, &l.UpdatedAt,
 		); err != nil {
@@ -219,8 +225,8 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 	})
 }
 
-// PlayLesson generates a 3-hour SHA256 signed Bunny Stream iframe embed URL for library 633941
-// and updates the student's last_watched_at timestamp.
+// PlayLesson returns the lesson playback metadata (including the YouTube Unlisted
+// privacy-enhanced embed URL) and updates the student's last_watched_at timestamp.
 func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	lessonID, err := uuid.Parse(c.Param("lessonId"))
@@ -232,7 +238,8 @@ func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 	var lesson models.Lesson
 	err = h.db.QueryRow(c.Request.Context(), `
 		SELECT
-			l.id, l.unit_id, l.title, l.description, l.bunny_video_id,
+			l.id, l.unit_id, l.title, l.description,
+			l.video_provider, l.video_url, l.embed_url,
 			l.status, l.notes_pdf_url, l.duration_seconds, l.sort_order,
 			COALESCE(lp.completed, FALSE), lp.last_watched_at,
 			l.created_at, l.updated_at
@@ -240,7 +247,8 @@ func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 		LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.user_id = $1
 		WHERE l.id = $2
 	`, user.ID, lessonID).Scan(
-		&lesson.ID, &lesson.UnitID, &lesson.Title, &lesson.Description, &lesson.BunnyVideoID,
+		&lesson.ID, &lesson.UnitID, &lesson.Title, &lesson.Description,
+		&lesson.VideoProvider, &lesson.VideoURL, &lesson.EmbedURL,
 		&lesson.Status, &lesson.NotesPDFURL, &lesson.DurationSeconds, &lesson.SortOrder,
 		&lesson.Completed, &lesson.LastWatchedAt, &lesson.CreatedAt, &lesson.UpdatedAt,
 	)
@@ -266,42 +274,24 @@ func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 		DO UPDATE SET last_watched_at = NOW(), updated_at = NOW()
 	`, user.ID, lesson.ID)
 
-	expiresAt := time.Now().Add(3 * time.Hour)
-	expiresUnix := expiresAt.Unix()
-
-	embedURL := GenerateBunnySignedEmbedURL(
-		h.cfg.BunnyLibraryID,
-		lesson.BunnyVideoID,
-		h.cfg.BunnyTokenSecurityKey,
-		expiresUnix,
-	)
+	embedURL := lesson.EmbedURL
+	if embedURL == "" && lesson.VideoProvider == "youtube" {
+		if _, resolved, ok := BuildYouTubeEmbedURL(lesson.VideoURL); ok {
+			embedURL = resolved
+			lesson.EmbedURL = resolved
+		}
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"lesson":     lesson,
-		"embed_url":  embedURL,
-		"library_id": h.cfg.BunnyLibraryID,
-		"expires_at": expiresAt.UTC(),
+		"lesson":         lesson,
+		"video_provider": lesson.VideoProvider,
+		"video_url":      lesson.VideoURL,
+		"embed_url":      embedURL,
 		"watermark": gin.H{
 			"full_name": user.FullName,
 			"email":     user.Email,
 		},
 	})
-}
-
-// GenerateBunnySignedEmbedURL computes SHA256(tokenSecurityKey + videoId + expiration)
-// per Bunny Stream Embed View Token Authentication specification.
-func GenerateBunnySignedEmbedURL(libraryID, videoID, tokenSecurityKey string, expiresUnix int64) string {
-	hashInput := tokenSecurityKey + videoID + strconv.FormatInt(expiresUnix, 10)
-	sum := sha256.Sum256([]byte(hashInput))
-	token := hex.EncodeToString(sum[:])
-
-	return fmt.Sprintf(
-		"https://iframe.mediadelivery.net/embed/%s/%s?token=%s&expires=%d&autoplay=false&preload=true&responsive=true",
-		libraryID,
-		videoID,
-		token,
-		expiresUnix,
-	)
 }
 
 type progressRequest struct {

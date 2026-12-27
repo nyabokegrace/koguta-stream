@@ -39,8 +39,10 @@ CREATE TABLE IF NOT EXISTS lessons (
     unit_id UUID NOT NULL REFERENCES units(id) ON DELETE CASCADE,
     title VARCHAR(255) NOT NULL,
     description TEXT NOT NULL DEFAULT '',
-    bunny_video_id VARCHAR(128) NOT NULL UNIQUE,
-    status VARCHAR(30) NOT NULL DEFAULT 'processing' CHECK (status IN ('uploading', 'processing', 'ready', 'failed')),
+    video_provider VARCHAR(30) NOT NULL DEFAULT 'youtube',
+    video_url TEXT NOT NULL DEFAULT '',
+    embed_url TEXT NOT NULL DEFAULT '',
+    status VARCHAR(30) NOT NULL DEFAULT 'ready' CHECK (status IN ('uploading', 'processing', 'ready', 'failed')),
     notes_pdf_url TEXT NOT NULL DEFAULT '',
     duration_seconds INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 1,
@@ -49,7 +51,6 @@ CREATE TABLE IF NOT EXISTS lessons (
 );
 
 CREATE INDEX IF NOT EXISTS idx_lessons_unit_order ON lessons (unit_id, sort_order, created_at);
-CREATE INDEX IF NOT EXISTS idx_lessons_bunny_video_id ON lessons (bunny_video_id);
 
 -- 4. Enrollments (Unit access unlocks)
 CREATE TABLE IF NOT EXISTS enrollments (

@@ -32,37 +32,43 @@ type Unit struct {
 
 type UnitWithEnrollment struct {
 	Unit
-	LessonCount      int        `json:"lesson_count"`
-	CompletedLessons int        `json:"completed_lessons"`
-	IsEnrolled       bool       `json:"is_enrolled"`
-	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
-	AccessSource     string     `json:"access_source,omitempty"`
+	LessonCount          int        `json:"lesson_count"`
+	TotalDurationSeconds int        `json:"total_duration_seconds"`
+	CompletedLessons     int        `json:"completed_lessons"`
+	IsEnrolled           bool       `json:"is_enrolled"`
+	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
+	AccessSource         string     `json:"access_source,omitempty"`
 }
 
 type ContinueWatching struct {
-	LessonID      uuid.UUID `json:"lesson_id"`
-	LessonTitle   string    `json:"lesson_title"`
-	UnitID        uuid.UUID `json:"unit_id"`
-	UnitCode      string    `json:"unit_code"`
-	UnitTitle     string    `json:"unit_title"`
-	Completed     bool      `json:"completed"`
-	LastWatchedAt time.Time `json:"last_watched_at"`
+	LessonID              uuid.UUID `json:"lesson_id"`
+	LessonTitle           string    `json:"lesson_title"`
+	DurationSeconds       int       `json:"duration_seconds"`
+	UnitID                uuid.UUID `json:"unit_id"`
+	UnitCode              string    `json:"unit_code"`
+	UnitTitle             string    `json:"unit_title"`
+	Completed             bool      `json:"completed"`
+	UnitCompletedLessons  int       `json:"unit_completed_lessons"`
+	UnitLessonCount       int       `json:"unit_lesson_count"`
+	LastWatchedAt         time.Time `json:"last_watched_at"`
 }
 
 type Lesson struct {
-	ID              uuid.UUID `json:"id"`
-	UnitID          uuid.UUID `json:"unit_id"`
-	Title           string    `json:"title"`
-	Description     string    `json:"description"`
-	BunnyVideoID    string    `json:"bunny_video_id"`
-	Status          string    `json:"status"`
-	NotesPDFURL     string    `json:"notes_pdf_url"`
-	DurationSeconds int       `json:"duration_seconds"`
-	SortOrder       int       `json:"sort_order"`
-	Completed       bool      `json:"completed"`
+	ID              uuid.UUID  `json:"id"`
+	UnitID          uuid.UUID  `json:"unit_id"`
+	Title           string     `json:"title"`
+	Description     string     `json:"description"`
+	VideoProvider   string     `json:"video_provider"`
+	VideoURL        string     `json:"video_url"`
+	EmbedURL        string     `json:"embed_url"`
+	Status          string     `json:"status"`
+	NotesPDFURL     string     `json:"notes_pdf_url"`
+	DurationSeconds int        `json:"duration_seconds"`
+	SortOrder       int        `json:"sort_order"`
+	Completed       bool       `json:"completed"`
 	LastWatchedAt   *time.Time `json:"last_watched_at,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 type Enrollment struct {

@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  UploadCloud,
   BookOpen,
   UserCheck,
   UserMinus,
-  FileVideo,
   CheckCircle2,
   Loader2,
   Pencil,
@@ -18,44 +16,28 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Sparkles,
   Trash2,
   Mail,
-  Gauge,
-  Radio,
+  Link2,
+  AlertCircle,
+  Smartphone,
+  Video,
 } from 'lucide-react'
 import AppShell from '../components/AppShell'
 import { getUnitIcon } from '../components/AcademyGraphics'
 import { useToast } from '../context/ToastContext'
-import api, { registerSessionVideoBlob } from '../lib/api'
-import { DEFAULT_STUDENT_ID, formatDuration } from '../data/mockData'
-
-function formatBytes(bytes) {
-  if (!bytes || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const val = bytes / 1024 ** i
-  return `${val >= 100 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`
-}
-
-const UPLOAD_STEPS = [
-  { key: 'init', label: 'Initializing Bunny Stream slot...', min: 0, max: 14 },
-  { key: 'chunks', label: 'Uploading chunks...', min: 15, max: 84 },
-  { key: 'hls', label: 'Encoding adaptive HLS...', min: 85, max: 99 },
-  { key: 'done', label: 'Published!', min: 100, max: 100 },
-]
-
-function getUploadStepLabel(progress, uploadState) {
-  if (uploadState === 'done' || progress >= 100) return 'Published!'
-  if (progress < 15) return 'Initializing Bunny Stream slot...'
-  if (progress < 85) return 'Uploading chunks...'
-  return 'Encoding adaptive HLS...'
-}
+import api from '../lib/api'
+import { extractYouTubeId, getYouTubeEmbedUrl } from '../lib/youtube'
+import { formatDuration } from '../lib/format'
 
 export default function AdminPortalPage() {
   const [activeTab, setActiveTab] = useState('upload')
 
-  const { data: units = [], isLoading: unitsLoading } = useQuery({
+  const {
+    data: units = [],
+    isLoading: unitsLoading,
+    error: unitsError,
+  } = useQuery({
     queryKey: ['admin-units'],
     queryFn: async () => {
       const res = await api.get('/api/admin/units')
@@ -92,7 +74,7 @@ export default function AdminPortalPage() {
 
             <div className="inline-flex rounded-full border border-[#EFEBE9] bg-white p-1">
               {[
-                { id: 'upload', label: 'Upload Recording', icon: UploadCloud },
+                { id: 'upload', label: 'Publish Lecture', icon: Link2 },
                 { id: 'units', label: 'Manage Units', icon: BookOpen },
                 { id: 'access', label: 'Student Access', icon: UserCheck },
               ].map((tab) => {
@@ -117,6 +99,17 @@ export default function AdminPortalPage() {
           </div>
         </header>
 
+        {unitsError && (
+          <div className="rounded-2xl bg-white border border-red-300 px-4 py-3 text-xs text-red-800 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+            <span>
+              {unitsError.response?.data?.error ||
+                unitsError.message ||
+                'Failed to load admin units.'}
+            </span>
+          </div>
+        )}
+
         {activeTab === 'upload' && (
           <UploadRecordingTab units={units} unitsLoading={unitsLoading} />
         )}
@@ -132,32 +125,78 @@ export default function AdminPortalPage() {
 }
 
 /* -------------------------------------------------------------------------- */
-/* TAB 1: UPLOAD CLASS RECORDING + RECENT UPLOADS                             */
+/* TAB 1: PUBLISH YOUTUBE UNLISTED CLASS RECORDING + RECENT LECTURES          */
 /* -------------------------------------------------------------------------- */
 function UploadRecordingTab({ units, unitsLoading }) {
   const { toast } = useToast()
   const queryClient = useQueryClient()
-  const fileInputRef = useRef(null)
-  const timerRef = useRef(null)
 
+  const [youtubeInput, setYoutubeInput] = useState('')
   const [unitId, setUnitId] = useState('')
   const [title, setTitle] = useState('')
   const [durationMinutes, setDurationMinutes] = useState('45')
   const [notesPdfUrl, setNotesPdfUrl] = useState('')
   const [description, setDescription] = useState('')
-  const [file, setFile] = useState(null)
-  const [dragging, setDragging] = useState(false)
-
-  const [uploadState, setUploadState] = useState('idle') // 'idle' | 'uploading' | 'done'
-  const [progress, setProgress] = useState(0)
-  const [speedMbps, setSpeedMbps] = useState(0)
   const [publishedLesson, setPublishedLesson] = useState(null)
 
-  const { data: recentLessons = [], isLoading: lessonsLoading } = useQuery({
+  const youtubeVideoId = useMemo(() => extractYouTubeId(youtubeInput), [youtubeInput])
+  const youtubeEmbedUrl = useMemo(() => getYouTubeEmbedUrl(youtubeInput), [youtubeInput])
+  const hasYouTubeInput = youtubeInput.trim().length > 0
+  const isYouTubeValid = Boolean(youtubeVideoId && youtubeEmbedUrl)
+
+  const effectiveUnitId = unitId || units[0]?.id || ''
+
+  const {
+    data: recentLessons = [],
+    isLoading: lessonsLoading,
+    error: lessonsError,
+  } = useQuery({
     queryKey: ['admin-lessons'],
     queryFn: async () => {
       const res = await api.get('/api/admin/lessons')
       return res.data.lessons || []
+    },
+  })
+
+  const createLessonMutation = useMutation({
+    mutationFn: async (payload) => {
+      const res = await api.post('/api/admin/lessons', payload)
+      return res.data
+    },
+    onSuccess: async (data) => {
+      const newLesson = data.lesson
+      setPublishedLesson({
+        ...newLesson,
+        unit_code: data.unit_code,
+        unit_title: data.unit_title,
+      })
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-lessons'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-units'] }),
+        queryClient.invalidateQueries({ queryKey: ['units'] }),
+        queryClient.invalidateQueries({ queryKey: ['public-units'] }),
+        queryClient.invalidateQueries({ queryKey: ['unit-lessons'] }),
+      ])
+
+      toast({
+        title: `Published to ${data.unit_code}`,
+        description: `"${newLesson.title}" (YouTube Unlisted) is now live in Neon.`,
+        variant: 'success',
+      })
+
+      setYoutubeInput('')
+      setTitle('')
+      setDescription('')
+      setNotesPdfUrl('')
+    },
+    onError: (err) => {
+      toast({
+        title: 'Publish failed',
+        description:
+          err.response?.data?.error || err.message || 'Could not publish YouTube lecture.',
+        variant: 'error',
+      })
     },
   })
 
@@ -169,8 +208,6 @@ function UploadRecordingTab({ units, unitsLoading }) {
     onSuccess: (data, deletedId) => {
       if (publishedLesson?.id === deletedId) {
         setPublishedLesson(null)
-        setUploadState('idle')
-        setProgress(0)
       }
       queryClient.invalidateQueries({ queryKey: ['admin-lessons'] })
       queryClient.invalidateQueries({ queryKey: ['admin-units'] })
@@ -178,202 +215,64 @@ function UploadRecordingTab({ units, unitsLoading }) {
       queryClient.invalidateQueries({ queryKey: ['public-units'] })
       queryClient.invalidateQueries({ queryKey: ['unit-lessons'] })
       toast({
-        title: 'Recording deleted',
+        title: 'Lecture deleted',
         description: data.message,
         variant: 'info',
       })
     },
+    onError: (err) => {
+      toast({
+        title: 'Delete failed',
+        description: err.response?.data?.error || err.message || 'Could not delete lecture.',
+        variant: 'error',
+      })
+    },
   })
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
-  }, [])
-
-  const effectiveUnitId = unitId || units[0]?.id || ''
-
-  const handleFileSelect = (selected) => {
-    if (!selected) return
-    const nameLower = (selected.name || '').toLowerCase()
-    const validExt = /\.(mp4|webm|mov|m4v|ogg)$/i.test(nameLower)
-    if (selected.type && !selected.type.startsWith('video/') && !validExt) {
-      toast({
-        title: 'Unsupported file format',
-        description: 'Please select an .mp4 or .webm video file.',
-        variant: 'error',
-      })
-      return
-    }
-    setFile(selected)
-    if (!title.trim()) {
-      setTitle(selected.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '))
-    }
-    if (!notesPdfUrl.trim()) {
-      const selectedUnit = units.find((u) => u.id === effectiveUnitId) || units[0]
-      const slug = (selectedUnit?.code || 'ATP100').replace(/\s+/g, '')
-      setNotesPdfUrl(`${slug}-Revision-Notes.pdf`)
-    }
-    // Attempt to read real video duration in browser
-    try {
-      const probeUrl = URL.createObjectURL(selected)
-      const video = document.createElement('video')
-      video.preload = 'metadata'
-      video.onloadedmetadata = () => {
-        if (Number.isFinite(video.duration) && video.duration > 0) {
-          setDurationMinutes(String(Math.max(1, Math.round(video.duration / 60))))
-        }
-        URL.revokeObjectURL(probeUrl)
-      }
-      video.onerror = () => URL.revokeObjectURL(probeUrl)
-      video.src = probeUrl
-    } catch {
-      // ignore metadata probe errors
-    }
-    setUploadState('idle')
-    setProgress(0)
-    setSpeedMbps(0)
-    setPublishedLesson(null)
-  }
-
-  const handleUseSample = () => {
-    const selectedUnit = units.find((u) => u.id === effectiveUnitId) || units[0]
-    const codeSlug = (selectedUnit?.code || 'ATP100').replace(/\s+/g, '')
-    setFile({
-      name: `${codeSlug}-Revision-Class-HD.mp4`,
-      size: 184_500_000,
-      isSample: true,
-    })
-    if (!title.trim()) setTitle('Bar Exam Problem Questions & Drafting Clinic')
-    if (!notesPdfUrl.trim()) setNotesPdfUrl(`${codeSlug}-Drafting-Clinic-Notes.pdf`)
-    setUploadState('idle')
-    setProgress(0)
-    setSpeedMbps(0)
-    setPublishedLesson(null)
-  }
-
-  const cancelUpload = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current)
-      timerRef.current = null
-    }
-    setUploadState('idle')
-    setProgress(0)
-    setSpeedMbps(0)
-  }
-
-  const handleStartUpload = (e) => {
+  const handlePublish = (e) => {
     e.preventDefault()
-    if (!effectiveUnitId || !title.trim() || !file) {
+
+    if (!effectiveUnitId || !title.trim()) {
       toast({
         title: 'Missing lecture details',
-        description: 'Select an .mp4/.webm video file and enter a lecture title.',
+        description: 'Select an ATP unit and enter a lecture title.',
+        variant: 'error',
+      })
+      return
+    }
+    if (!isYouTubeValid) {
+      toast({
+        title: 'Invalid YouTube link or ID',
+        description:
+          'Paste a valid YouTube Unlisted URL (watch, youtu.be, shorts, embed) or 11-character video ID.',
         variant: 'error',
       })
       return
     }
 
-    const fileToUpload = file
-    const unitToPublish = effectiveUnitId
-    const titleToPublish = title.trim()
-    const notesToPublish = notesPdfUrl.trim()
-    const descToPublish = description.trim()
-    const minsToPublish = Number(durationMinutes) || 45
+    const rawUrl = youtubeInput.trim()
+    const canonicalUrl = /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : `https://youtu.be/${youtubeVideoId}`
 
-    setUploadState('uploading')
-    setProgress(4)
-    setSpeedMbps(0)
-    setPublishedLesson(null)
-
-    let current = 4
-    timerRef.current = setInterval(async () => {
-      if (current < 15) {
-        current = Math.min(16, current + 6)
-        setSpeedMbps(0)
-      } else if (current < 85) {
-        const step = 9 + Math.random() * 8
-        current = Math.min(86, current + step)
-        setSpeedMbps(Number((14.2 + Math.random() * 9.5).toFixed(1)))
-      } else {
-        current = Math.min(100, current + 7)
-        setSpeedMbps(0)
-      }
-      setProgress(Math.round(current))
-
-      if (current >= 100) {
-        clearInterval(timerRef.current)
-        timerRef.current = null
-        try {
-          const res = await api.post('/api/admin/lessons', {
-            unit_id: unitToPublish,
-            title: titleToPublish,
-            description: descToPublish || undefined,
-            notes_pdf_url: notesToPublish,
-            duration_minutes: minsToPublish,
-            had_local_file: Boolean(fileToUpload && !fileToUpload.isSample),
-            original_filename: fileToUpload.name,
-            file_size_bytes: fileToUpload.size,
-          })
-
-          const newLesson = res.data.lesson
-          let blobUrl = null
-          if (fileToUpload && !fileToUpload.isSample) {
-            blobUrl = registerSessionVideoBlob(newLesson.id, fileToUpload)
-          }
-
-          setPublishedLesson({
-            ...newLesson,
-            unit_code: res.data.unit_code,
-            unit_title: res.data.unit_title,
-            has_local_blob: Boolean(blobUrl),
-          })
-          setUploadState('done')
-          setProgress(100)
-
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ['admin-lessons'] }),
-            queryClient.invalidateQueries({ queryKey: ['admin-units'] }),
-            queryClient.invalidateQueries({ queryKey: ['units'] }),
-            queryClient.invalidateQueries({ queryKey: ['public-units'] }),
-            queryClient.invalidateQueries({ queryKey: ['unit-lessons'] }),
-          ])
-
-          toast({
-            title: `Published to ${res.data.unit_code}`,
-            description: `"${newLesson.title}" is now live in the student syllabus.`,
-            variant: 'success',
-          })
-
-          setTitle('')
-          setDescription('')
-          setNotesPdfUrl('')
-          setFile(null)
-          if (fileInputRef.current) fileInputRef.current.value = ''
-        } catch {
-          setUploadState('idle')
-          setProgress(0)
-          toast({ title: 'Upload failed', variant: 'error' })
-        }
-      }
-    }, 220)
+    createLessonMutation.mutate({
+      unit_id: effectiveUnitId,
+      title: title.trim(),
+      description: description.trim(),
+      video_provider: 'youtube',
+      video_url: canonicalUrl,
+      embed_url: youtubeEmbedUrl,
+      notes_pdf_url: notesPdfUrl.trim(),
+      duration_minutes: Math.max(1, Number(durationMinutes) || 45),
+    })
   }
-
-  const uploadedBytes = file ? Math.round((file.size * Math.min(progress, 85)) / 85) : 0
-  const currentStepLabel = getUploadStepLabel(progress, uploadState)
-
-  // Show user-uploaded recordings first, plus latest catalog recordings (top 8 total)
-  const displayedRecent = useMemo(() => {
-    const uploaded = recentLessons.filter((l) => l.is_uploaded)
-    const seeded = recentLessons.filter((l) => !l.is_uploaded).slice(0, Math.max(0, 6 - uploaded.length))
-    return [...uploaded, ...seeded]
-  }, [recentLessons])
 
   return (
     <div className="space-y-6">
       <div className="grid lg:grid-cols-12 gap-6 items-start">
-        {/* Upload Form */}
+        {/* Publish YouTube Unlisted Lecture Form */}
         <form
-          onSubmit={handleStartUpload}
+          onSubmit={handlePublish}
           className="lg:col-span-8 rounded-3xl bg-white border border-[#EFEBE9] p-6 sm:p-7 space-y-5 shadow-2xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -382,77 +281,91 @@ function UploadRecordingTab({ units, unitsLoading }) {
                 Upload Class Recording
               </h2>
               <p className="text-xs text-[#8D6E63] mt-0.5">
-                Select a real .mp4 or .webm file for instant local playback in the Student Player.
+                Paste a YouTube Unlisted link or 11-character video ID to publish directly into the
+                selected ATP unit syllabus.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={uploadState === 'uploading'}
-              onClick={handleUseSample}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-[#FAF7F5] px-3.5 py-1.5 text-xs font-semibold text-[#3E2723] hover:bg-[#EFEBE9] cursor-pointer disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[#C59B6D]" />
-              <span>Use Sample Video</span>
-            </button>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-[#FAF7F5] px-3 py-1 text-[11px] font-semibold text-[#3E2723]">
+              <Link2 className="h-3.5 w-3.5 text-[#C59B6D]" />
+              <span>YouTube Unlisted</span>
+            </span>
           </div>
 
-          {/* Video Dropzone */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault()
-              setDragging(true)
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault()
-              setDragging(false)
-              handleFileSelect(e.dataTransfer.files?.[0])
-            }}
-            onClick={() => uploadState !== 'uploading' && fileInputRef.current?.click()}
-            className={`rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
-              uploadState === 'uploading' ? 'cursor-default' : 'cursor-pointer'
-            } ${
-              dragging
-                ? 'border-[#3E2723] bg-[#FAF7F5]'
-                : file
-                ? 'border-[#5D4037] bg-[#FAF7F5]/70'
-                : 'border-[#D7CCC8] bg-[#FAF7F5]/40 hover:border-[#8D6E63]'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".mp4,.webm,.mov,video/mp4,video/webm,video/*"
-              onChange={(e) => handleFileSelect(e.target.files?.[0])}
-              className="hidden"
-            />
-
-            {file ? (
-              <div className="flex flex-col items-center gap-2">
-                <div className="h-11 w-11 rounded-2xl bg-[#3E2723] text-white flex items-center justify-center">
-                  <FileVideo className="h-5 w-5" />
-                </div>
-                <p className="text-sm font-semibold text-[#3E2723] break-all">{file.name}</p>
-                <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-white border border-[#EFEBE9] px-3 py-0.5 font-mono text-[11px] font-semibold text-[#5D4037]">
-                    {formatBytes(file.size)}
-                  </span>
-                  <span className="rounded-full bg-[#3E2723]/10 px-2.5 py-0.5 text-[10px] font-semibold text-[#3E2723]">
-                    {file.isSample ? 'Sample Stream' : 'Real Local Video (blob:)'}
-                  </span>
-                </div>
+          <div className="space-y-3">
+            <div>
+              <label
+                htmlFor="youtube-url-input"
+                className="block text-xs font-semibold text-[#5D4037] mb-1"
+              >
+                YouTube Unlisted URL or Video ID
+              </label>
+              <div className="relative">
+                <Link2 className="h-4 w-4 text-[#8D6E63] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="youtube-url-input"
+                  type="text"
+                  required
+                  disabled={createLessonMutation.isPending}
+                  value={youtubeInput}
+                  onChange={(e) => setYoutubeInput(e.target.value)}
+                  placeholder="https://youtu.be/dQw4w9WgXcQ or https://youtube.com/watch?v=... or 11-char ID"
+                  className={`w-full rounded-xl border bg-white pl-10 pr-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:outline-none ${
+                    hasYouTubeInput
+                      ? isYouTubeValid
+                        ? 'border-[#3E2723] bg-[#FAF7F5]/40'
+                        : 'border-red-400 focus:border-red-500'
+                      : 'border-[#D7CCC8] focus:border-[#3E2723]'
+                  }`}
+                />
               </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2">
-                <div className="h-11 w-11 rounded-2xl bg-white border border-[#EFEBE9] text-[#5D4037] flex items-center justify-center shadow-2xs">
-                  <UploadCloud className="h-5 w-5" />
+
+              {!hasYouTubeInput ? (
+                <p className="mt-1.5 text-[11px] text-[#8D6E63]">
+                  Supports <code className="font-mono text-[#5D4037]">youtube.com/watch?v=</code>,{' '}
+                  <code className="font-mono text-[#5D4037]">youtu.be/</code>,{' '}
+                  <code className="font-mono text-[#5D4037]">shorts/</code>,{' '}
+                  <code className="font-mono text-[#5D4037]">embed/</code>, or raw 11-character IDs.
+                </p>
+              ) : isYouTubeValid ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[#3E2723]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#3E2723]/10 px-2.5 py-0.5 font-semibold text-[#3E2723]">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>Valid YouTube Video</span>
+                  </span>
+                  <span className="font-mono text-[#5D4037]">ID: {youtubeVideoId}</span>
+                  <span className="text-[#8D6E63]">&bull;</span>
+                  <span className="text-[#8D6E63]">
+                    Privacy-enhanced embed (youtube-nocookie.com)
+                  </span>
                 </div>
-                <p className="text-sm font-semibold text-[#3E2723]">
-                  Drop a class recording here or click to browse
+              ) : (
+                <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-red-700">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Enter a valid YouTube URL or 11-character YouTube video ID.</span>
                 </p>
-                <p className="font-mono text-[11px] text-[#8D6E63]">
-                  MP4 &bull; WebM &bull; Chunked TUS Upload
-                </p>
+              )}
+            </div>
+
+            {/* Live 16:9 Responsive Iframe Preview */}
+            {isYouTubeValid && (
+              <div className="rounded-2xl overflow-hidden border border-[#D7CCC8] bg-[#140D0B] shadow-2xs">
+                <div className="px-3.5 py-2 bg-[#231714] border-b border-white/10 flex items-center justify-between text-[11px] text-[#D7CCC8]">
+                  <span className="inline-flex items-center gap-1.5 font-mono">
+                    <Video className="h-3.5 w-3.5 text-[#C59B6D]" />
+                    <span>Live Embed Preview</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[#A1887F]">16:9 &bull; Unlisted</span>
+                </div>
+                <div className="aspect-video w-full bg-black">
+                  <iframe
+                    key={youtubeEmbedUrl}
+                    src={youtubeEmbedUrl}
+                    title={title.trim() || 'YouTube Unlisted Lecture Preview'}
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -464,7 +377,7 @@ function UploadRecordingTab({ units, unitsLoading }) {
               </label>
               <select
                 id="upload-unit"
-                disabled={unitsLoading || uploadState === 'uploading'}
+                disabled={unitsLoading || createLessonMutation.isPending}
                 value={effectiveUnitId}
                 onChange={(e) => setUnitId(e.target.value)}
                 className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] focus:border-[#3E2723] focus:outline-none"
@@ -485,8 +398,8 @@ function UploadRecordingTab({ units, unitsLoading }) {
                 id="upload-duration"
                 type="number"
                 min="1"
-                max="240"
-                disabled={uploadState === 'uploading'}
+                max="360"
+                disabled={createLessonMutation.isPending}
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(e.target.value)}
                 className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 font-mono text-sm text-[#2B1B17] focus:border-[#3E2723] focus:outline-none"
@@ -503,7 +416,8 @@ function UploadRecordingTab({ units, unitsLoading }) {
                 id="upload-title"
                 type="text"
                 required
-                disabled={uploadState === 'uploading'}
+                minLength={2}
+                disabled={createLessonMutation.isPending}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Interlocutory Injunctions & Order 40"
@@ -520,10 +434,10 @@ function UploadRecordingTab({ units, unitsLoading }) {
                 <input
                   id="upload-pdf"
                   type="text"
-                  disabled={uploadState === 'uploading'}
+                  disabled={createLessonMutation.isPending}
                   value={notesPdfUrl}
                   onChange={(e) => setNotesPdfUrl(e.target.value)}
-                  placeholder="ATP100-Injunctions-Notes.pdf or https://..."
+                  placeholder="https://... or ATP100-Injunctions-Notes.pdf"
                   className="w-full rounded-xl border border-[#D7CCC8] bg-white pl-10 pr-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
                 />
               </div>
@@ -537,85 +451,13 @@ function UploadRecordingTab({ units, unitsLoading }) {
             <input
               id="upload-desc"
               type="text"
-              disabled={uploadState === 'uploading'}
+              disabled={createLessonMutation.isPending}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Key topics, statutes, and Bar exam drafting pointers covered in this class"
               className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
             />
           </div>
-
-          {/* Chunked TUS Upload Progress Bar + Status Steps */}
-          {(uploadState === 'uploading' || uploadState === 'done') && (
-            <div className="rounded-2xl bg-[#FAF7F5] border border-[#D7CCC8] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-2 font-semibold text-[#3E2723]">
-                  {uploadState === 'done' ? (
-                    <CheckCircle2 className="h-4 w-4 text-[#3E2723]" />
-                  ) : (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#3E2723]" />
-                  )}
-                  <span>{currentStepLabel}</span>
-                </span>
-                <div className="flex items-center gap-3 font-mono text-[11px]">
-                  {uploadState === 'uploading' && speedMbps > 0 && (
-                    <span className="inline-flex items-center gap-1 text-[#5D4037]">
-                      <Gauge className="h-3.5 w-3.5 text-[#C59B6D]" />
-                      {speedMbps} MB/s
-                    </span>
-                  )}
-                  <span className="font-bold text-[#3E2723]">{progress}%</span>
-                </div>
-              </div>
-
-              <div className="h-2.5 rounded-full bg-[#EFEBE9] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#3E2723] transition-all duration-200 ease-out"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-
-              {/* 4 Pipeline Steps */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                {UPLOAD_STEPS.map((step) => {
-                  const isCompleted = progress > step.max || (step.key === 'done' && uploadState === 'done')
-                  const isCurrent =
-                    uploadState === 'uploading' &&
-                    progress >= step.min &&
-                    progress <= step.max
-                  return (
-                    <div
-                      key={step.key}
-                      className={`rounded-xl px-2.5 py-1.5 text-[10px] font-medium border transition-colors ${
-                        isCompleted
-                          ? 'bg-[#3E2723] text-white border-[#3E2723]'
-                          : isCurrent
-                          ? 'bg-white text-[#3E2723] border-[#3E2723] font-semibold'
-                          : 'bg-white/60 text-[#8D6E63] border-[#EFEBE9]'
-                      }`}
-                    >
-                      {step.label}
-                    </div>
-                  )
-                })}
-              </div>
-
-              {uploadState === 'uploading' && (
-                <div className="flex items-center justify-between font-mono text-[10px] text-[#8D6E63]">
-                  <span>
-                    TUS Chunk Transfer: {formatBytes(uploadedBytes)} / {formatBytes(file?.size || 0)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={cancelUpload}
-                    className="font-sans font-semibold text-[#5D4037] hover:text-[#3E2723] cursor-pointer"
-                  >
-                    Cancel Upload
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             {publishedLesson ? (
@@ -629,27 +471,29 @@ function UploadRecordingTab({ units, unitsLoading }) {
               </Link>
             ) : (
               <span className="text-[11px] text-[#8D6E63]">
-                Appends directly to the selected ATP unit syllabus.
+                Saves directly to Neon PostgreSQL and appends to the selected ATP unit syllabus.
               </span>
             )}
 
             <button
               type="submit"
-              disabled={uploadState === 'uploading'}
+              disabled={createLessonMutation.isPending || !isYouTubeValid || !effectiveUnitId}
               className="inline-flex items-center gap-2 rounded-full bg-[#3E2723] px-6 py-3 text-xs sm:text-sm font-semibold text-white hover:bg-[#2B1B17] disabled:opacity-60 cursor-pointer ml-auto"
             >
-              <UploadCloud className="h-4 w-4" />
+              {createLessonMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Link2 className="h-4 w-4" />
+              )}
               <span>
-                {uploadState === 'uploading'
-                  ? `Uploading ${progress}%`
-                  : 'Upload & Publish Lecture'}
+                {createLessonMutation.isPending ? 'Publishing…' : 'Publish YouTube Lecture'}
               </span>
             </button>
           </div>
         </form>
 
-        {/* Right Live Publish Confirmation / Studio Preview */}
-        <div className="lg:col-span-4 space-y-4">
+        {/* Right Column: Live Publish Confirmation / Studio Preview + Manual M-PESA Fallback */}
+        <div className="lg:col-span-4 space-y-5">
           {publishedLesson ? (
             <div className="rounded-3xl bg-[#231714] text-white p-6 space-y-4 shadow-md border border-[#3E2723]">
               <div className="flex items-center justify-between gap-2">
@@ -667,9 +511,8 @@ function UploadRecordingTab({ units, unitsLoading }) {
                   {publishedLesson.title}
                 </h3>
                 <p className="text-xs text-[#D7CCC8] mt-1">
-                  {publishedLesson.has_local_blob
-                    ? 'Playing your local video directly from browser memory (blob:).'
-                    : 'Attached to syllabus with adaptive HLS stream ready.'}
+                  Embedded via YouTube Unlisted (youtube-nocookie.com) with Student Watermark
+                  overlay.
                 </p>
               </div>
 
@@ -677,15 +520,21 @@ function UploadRecordingTab({ units, unitsLoading }) {
                 <div className="flex items-center justify-between">
                   <span className="text-[#A1887F]">Unit</span>
                   <span className="font-semibold text-white">
-                    {publishedLesson.unit_code} • {publishedLesson.unit_title}
+                    {publishedLesson.unit_code} &bull; {publishedLesson.unit_title}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[#A1887F]">PDF Notes</span>
-                  <span className="font-mono text-white truncate max-w-[160px]">
-                    {publishedLesson.notes_pdf_url}
-                  </span>
+                  <span className="text-[#A1887F]">Source</span>
+                  <span className="font-mono text-white">YouTube Unlisted</span>
                 </div>
+                {publishedLesson.notes_pdf_url && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#A1887F]">PDF Notes</span>
+                    <span className="font-mono text-white truncate max-w-[160px]">
+                      {publishedLesson.notes_pdf_url}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <Link
@@ -706,25 +555,28 @@ function UploadRecordingTab({ units, unitsLoading }) {
               />
               <div className="p-5 space-y-2">
                 <p className="font-serif text-base font-bold text-[#3E2723]">
-                  Cross-View Syllabus Sync
+                  Protected Syllabus Delivery
                 </p>
                 <p className="text-xs text-[#6D4C41] leading-relaxed">
-                  Upload any local <code className="font-mono text-[#3E2723]">.mp4</code> or{' '}
-                  <code className="font-mono text-[#3E2723]">.webm</code> file to test live playback
-                  with the moving Student Watermark inside the Course Player immediately.
+                  Published <strong className="text-[#3E2723]">YouTube Unlisted</strong> lectures
+                  are stored in Neon PostgreSQL and delivered exclusively to enrolled students with
+                  the floating Student Watermark overlay.
                 </p>
               </div>
             </div>
           )}
+
+          {/* Compact Enroll Student (Manual M-PESA Fallback) Card */}
+          <ManualMpesaFallbackCard units={units} unitsLoading={unitsLoading} />
         </div>
       </div>
 
-      {/* Recent Uploads List with Preview & Delete Actions */}
+      {/* Published Lectures List with Preview & Delete Actions */}
       <section className="rounded-3xl bg-white border border-[#EFEBE9] overflow-hidden shadow-2xs">
         <div className="px-6 py-4 border-b border-[#EFEBE9] flex items-center justify-between gap-3">
           <div>
             <h3 className="font-serif text-lg font-bold text-[#3E2723]">
-              Recent Uploads &amp; Published Lectures
+              Published Lectures
             </h3>
             <p className="text-xs text-[#8D6E63]">
               Preview any lecture in the Student Player or remove recordings from a unit syllabus.
@@ -735,17 +587,26 @@ function UploadRecordingTab({ units, unitsLoading }) {
           </span>
         </div>
 
-        {lessonsLoading ? (
+        {lessonsError ? (
+          <div className="p-6 text-xs text-red-800 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+            <span>
+              {lessonsError.response?.data?.error ||
+                lessonsError.message ||
+                'Failed to load published lectures.'}
+            </span>
+          </div>
+        ) : lessonsLoading ? (
           <div className="p-8 text-center">
             <Loader2 className="h-5 w-5 animate-spin text-[#3E2723] mx-auto" />
           </div>
-        ) : displayedRecent.length === 0 ? (
+        ) : recentLessons.length === 0 ? (
           <div className="p-8 text-center text-xs text-[#8D6E63]">
-            No lectures uploaded yet.
+            No lectures published yet. Paste a YouTube Unlisted link above to add your first class.
           </div>
         ) : (
           <div className="divide-y divide-[#EFEBE9]">
-            {displayedRecent.map((lesson) => (
+            {recentLessons.map((lesson) => (
               <div
                 key={lesson.id}
                 className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF7F5]/60 transition-colors"
@@ -758,21 +619,21 @@ function UploadRecordingTab({ units, unitsLoading }) {
                     <p className="text-sm font-semibold text-[#3E2723] truncate">
                       {lesson.title}
                     </p>
-                    {lesson.has_local_blob ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#C59B6D]/20 px-2 py-0.5 text-[10px] font-semibold text-[#3E2723]">
-                        <Radio className="h-2.5 w-2.5 text-[#3E2723]" />
-                        <span>Local Video</span>
+                    {lesson.video_provider === 'youtube' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#3E2723]/10 px-2 py-0.5 text-[10px] font-semibold text-[#3E2723]">
+                        <Link2 className="h-2.5 w-2.5 text-[#3E2723]" />
+                        <span>YouTube Unlisted</span>
                       </span>
-                    ) : lesson.is_uploaded ? (
-                      <span className="rounded-full bg-[#FAF7F5] border border-[#D7CCC8] px-2 py-0.5 text-[10px] font-semibold text-[#5D4037]">
-                        Uploaded
-                      </span>
-                    ) : null}
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#8D6E63]">
                     <span>{lesson.unit_title}</span>
-                    <span>&bull;</span>
-                    <span className="font-mono">{formatDuration(lesson.duration_seconds)}</span>
+                    {lesson.duration_seconds > 0 && (
+                      <>
+                        <span>&bull;</span>
+                        <span className="font-mono">{formatDuration(lesson.duration_seconds)}</span>
+                      </>
+                    )}
                     {lesson.notes_pdf_url && (
                       <>
                         <span>&bull;</span>
@@ -813,6 +674,165 @@ function UploadRecordingTab({ units, unitsLoading }) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* COMPACT CARD: ENROLL STUDENT (MANUAL M-PESA FALLBACK)                      */
+/* -------------------------------------------------------------------------- */
+function ManualMpesaFallbackCard({ units, unitsLoading }) {
+  const { toast } = useToast()
+  const queryClient = useQueryClient()
+
+  const [studentEmail, setStudentEmail] = useState('')
+  const [unitId, setUnitId] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+
+  const effectiveUnitId = unitId || units[0]?.id || ''
+
+  const enrollMutation = useMutation({
+    mutationFn: async ({ email, unit_id }) => {
+      const res = await api.post('/api/admin/enrollments/grant', {
+        email,
+        unit_id,
+        duration_days: 180,
+      })
+      return res.data
+    },
+    onSuccess: (data) => {
+      const msg = data.message || 'Student enrolled successfully.'
+      setConfirmation(msg)
+      setErrorMsg('')
+      setStudentEmail('')
+      queryClient.invalidateQueries({ queryKey: ['admin-enrollments'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-students'] })
+      queryClient.invalidateQueries({ queryKey: ['admin-units'] })
+      queryClient.invalidateQueries({ queryKey: ['units'] })
+      queryClient.invalidateQueries({ queryKey: ['unit-lessons'] })
+      toast({
+        title: 'Manual enrollment confirmed',
+        description: msg,
+        variant: 'success',
+      })
+    },
+    onError: (err) => {
+      const msg =
+        err.response?.data?.error ||
+        err.message ||
+        'Check student email and selected ATP unit.'
+      setErrorMsg(msg)
+      toast({
+        title: 'Enrollment failed',
+        description: msg,
+        variant: 'error',
+      })
+    },
+  })
+
+  const handleManualEnroll = (e) => {
+    e.preventDefault()
+    const cleanEmail = studentEmail.trim()
+    if (!cleanEmail || !effectiveUnitId) return
+    setConfirmation('')
+    setErrorMsg('')
+    enrollMutation.mutate({ email: cleanEmail, unit_id: effectiveUnitId })
+  }
+
+  return (
+    <form
+      onSubmit={handleManualEnroll}
+      className="rounded-3xl bg-white border border-[#EFEBE9] p-5 space-y-3.5 shadow-2xs"
+    >
+      <div className="flex items-start gap-2.5">
+        <div className="h-8 w-8 rounded-xl bg-[#FAF7F5] border border-[#EFEBE9] text-[#3E2723] flex items-center justify-center shrink-0">
+          <Smartphone className="h-4 w-4 text-[#C59B6D]" />
+        </div>
+        <div className="min-w-0">
+          <h3 className="font-serif text-base font-bold text-[#3E2723] leading-tight">
+            Enroll Student
+          </h3>
+          <p className="font-mono text-[10px] uppercase tracking-wider text-[#8D6E63] mt-0.5">
+            Manual M-PESA Fallback
+          </p>
+        </div>
+      </div>
+
+      <div>
+        <label
+          htmlFor="fallback-student-email"
+          className="block text-[11px] font-semibold text-[#5D4037] mb-1"
+        >
+          Student Email
+        </label>
+        <div className="relative">
+          <Mail className="h-3.5 w-3.5 text-[#8D6E63] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            id="fallback-student-email"
+            type="email"
+            required
+            disabled={enrollMutation.isPending}
+            value={studentEmail}
+            onChange={(e) => {
+              setStudentEmail(e.target.value)
+              if (confirmation) setConfirmation('')
+              if (errorMsg) setErrorMsg('')
+            }}
+            placeholder="student@kslstudent.ac.ke"
+            className="w-full rounded-xl border border-[#D7CCC8] bg-white pl-9 pr-3 py-2 text-xs text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label
+          htmlFor="fallback-unit"
+          className="block text-[11px] font-semibold text-[#5D4037] mb-1"
+        >
+          ATP Unit (ATP 100–108)
+        </label>
+        <select
+          id="fallback-unit"
+          disabled={unitsLoading || enrollMutation.isPending}
+          value={effectiveUnitId}
+          onChange={(e) => setUnitId(e.target.value)}
+          className="w-full rounded-xl border border-[#D7CCC8] bg-white px-3 py-2 text-xs text-[#2B1B17] focus:border-[#3E2723] focus:outline-none"
+        >
+          {units.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.code} — {u.title}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <button
+        type="submit"
+        disabled={enrollMutation.isPending || !effectiveUnitId}
+        className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17] disabled:opacity-60 cursor-pointer transition-colors"
+      >
+        {enrollMutation.isPending ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <UserCheck className="h-3.5 w-3.5" />
+        )}
+        <span>{enrollMutation.isPending ? 'Enrolling…' : 'Enroll Student'}</span>
+      </button>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-red-300 bg-white px-3 py-2 flex items-start gap-2 text-[11px] text-red-800">
+          <AlertCircle className="h-3.5 w-3.5 text-red-600 shrink-0 mt-0.5" />
+          <span className="leading-snug">{errorMsg}</span>
+        </div>
+      )}
+
+      {confirmation && (
+        <div className="rounded-xl bg-[#FAF7F5] border border-[#D7CCC8] px-3 py-2 flex items-start gap-2 text-[11px] text-[#3E2723]">
+          <CheckCircle2 className="h-3.5 w-3.5 text-[#3E2723] shrink-0 mt-0.5" />
+          <span className="leading-snug font-medium">{confirmation}</span>
+        </div>
+      )}
+    </form>
+  )
+}
+
+/* -------------------------------------------------------------------------- */
 /* TAB 2: MANAGE UNITS (PRICE, DESCRIPTION & PUBLISHED STATUS)                */
 /* -------------------------------------------------------------------------- */
 function ManageUnitsTab({ units, unitsLoading }) {
@@ -841,6 +861,13 @@ function ManageUnitsTab({ units, unitsLoading }) {
         variant: 'success',
       })
     },
+    onError: (err) => {
+      toast({
+        title: 'Update failed',
+        description: err.response?.data?.error || err.message || 'Could not update unit.',
+        variant: 'error',
+      })
+    },
   })
 
   if (unitsLoading) {
@@ -855,7 +882,8 @@ function ManageUnitsTab({ units, unitsLoading }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#6D4C41]">
-          Edit KES pricing, unit descriptions, or toggle Published visibility for ATP 100–108. Changes reflect immediately on the Student Dashboard.
+          Edit KES pricing, unit descriptions, or toggle Published visibility for ATP 100–108.
+          Changes save directly to Neon PostgreSQL.
         </p>
       </div>
 
@@ -1027,22 +1055,17 @@ function StudentAccessTab({ units, unitsLoading }) {
     },
   })
 
-  const { data: enrollments = [], isLoading } = useQuery({
+  const {
+    data: enrollments = [],
+    isLoading,
+    error: enrollmentsError,
+  } = useQuery({
     queryKey: ['admin-enrollments'],
     queryFn: async () => {
       const res = await api.get('/api/admin/enrollments')
       return res.data.enrollments || []
     },
   })
-
-  // Initialize email input to default demo student (Wanjiku) once students load
-  useEffect(() => {
-    if (!emailInput && students.length > 0) {
-      const demoStudent =
-        students.find((s) => s.id === DEFAULT_STUDENT_ID) || students[0]
-      if (demoStudent) setEmailInput(demoStudent.email)
-    }
-  }, [students, emailInput])
 
   const effectiveUnitId = selectedUnitId || units[0]?.id || ''
 
@@ -1070,7 +1093,7 @@ function StudentAccessTab({ units, unitsLoading }) {
     onError: (err) => {
       toast({
         title: 'Could not grant access',
-        description: err.response?.data?.error || 'Check student email and unit.',
+        description: err.response?.data?.error || err.message || 'Check student email and unit.',
         variant: 'error',
       })
     },
@@ -1096,7 +1119,7 @@ function StudentAccessTab({ units, unitsLoading }) {
     onError: (err) => {
       toast({
         title: 'Could not revoke access',
-        description: err.response?.data?.error || 'No matching active enrollment.',
+        description: err.response?.data?.error || err.message || 'No matching active enrollment.',
         variant: 'error',
       })
     },
@@ -1144,45 +1167,37 @@ function StudentAccessTab({ units, unitsLoading }) {
             Grant or Revoke Access
           </h2>
           <p className="text-xs text-[#8D6E63] mt-0.5">
-            Changes for Wanjiku Mwangi reflect immediately when you switch to Student View.
+            Manually unlock units after M-PESA fallback verification or revoke expired access.
           </p>
         </div>
 
-        {/* Quick-Select Student Chips */}
-        <div className="space-y-2">
-          <span className="block text-xs font-semibold text-[#5D4037]">
-            Quick-Select Student
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {students.map((s) => {
-              const active = emailInput.trim().toLowerCase() === s.email.toLowerCase()
-              const isDemo = s.id === DEFAULT_STUDENT_ID
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setEmailInput(s.email)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#3E2723] text-white'
-                      : 'bg-[#FAF7F5] border border-[#EFEBE9] text-[#5D4037] hover:border-[#D7CCC8]'
-                  }`}
-                >
-                  {s.full_name}
-                  {isDemo && (
-                    <span
-                      className={`ml-1.5 text-[10px] ${
-                        active ? 'text-[#C59B6D]' : 'text-[#8D6E63]'
-                      }`}
-                    >
-                      (Demo)
-                    </span>
-                  )}
-                </button>
-              )
-            })}
+        {/* Registered Student Quick-Select Chips */}
+        {students.length > 0 && (
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-[#5D4037]">
+              Registered Students
+            </span>
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+              {students.map((s) => {
+                const active = emailInput.trim().toLowerCase() === s.email.toLowerCase()
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setEmailInput(s.email)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#3E2723] text-white'
+                        : 'bg-[#FAF7F5] border border-[#EFEBE9] text-[#5D4037] hover:border-[#D7CCC8]'
+                    }`}
+                  >
+                    {s.full_name}
+                  </button>
+                )
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Student Email Input */}
         <div>
@@ -1200,7 +1215,7 @@ function StudentAccessTab({ units, unitsLoading }) {
               required
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
-              placeholder="wanjiku.mwangi@kslstudent.ac.ke"
+              placeholder="student@kslstudent.ac.ke"
               className="w-full rounded-xl border border-[#D7CCC8] bg-white pl-10 pr-3.5 py-2.5 text-sm text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
             />
           </div>
@@ -1229,7 +1244,7 @@ function StudentAccessTab({ units, unitsLoading }) {
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="submit"
-            disabled={grantMutation.isPending || revokeMutation.isPending}
+            disabled={grantMutation.isPending || revokeMutation.isPending || !effectiveUnitId}
             className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-3 text-xs font-semibold text-white hover:bg-[#2B1B17] disabled:opacity-60 cursor-pointer"
           >
             {grantMutation.isPending ? (
@@ -1287,7 +1302,16 @@ function StudentAccessTab({ units, unitsLoading }) {
           </div>
         </div>
 
-        {isLoading ? (
+        {enrollmentsError ? (
+          <div className="p-6 text-xs text-red-800 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+            <span>
+              {enrollmentsError.response?.data?.error ||
+                enrollmentsError.message ||
+                'Failed to load enrollments.'}
+            </span>
+          </div>
+        ) : isLoading ? (
           <div className="p-8 text-center">
             <Loader2 className="h-5 w-5 animate-spin text-[#3E2723] mx-auto" />
           </div>

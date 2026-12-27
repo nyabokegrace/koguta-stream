@@ -15,8 +15,8 @@ import {
   Loader2,
   BookMarked,
   Video,
-  Sparkles,
   ShieldCheck,
+  AlertCircle,
 } from 'lucide-react'
 import { ProgressRing } from '../components/AcademyGraphics'
 import NotesPreviewModal from '../components/NotesPreviewModal'
@@ -24,7 +24,8 @@ import MpesaCheckoutModal from '../components/MpesaCheckoutModal'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import api from '../lib/api'
-import { formatDuration } from '../data/mockData'
+import { getYouTubeEmbedUrl } from '../lib/youtube'
+import { formatDuration } from '../lib/format'
 
 const WATERMARK_CORNERS = [
   'top-5 left-5',
@@ -32,13 +33,6 @@ const WATERMARK_CORNERS = [
   'bottom-14 right-5',
   'bottom-14 left-5',
 ]
-
-function isEmbedUrl(url) {
-  if (!url) return false
-  return /(iframe\.mediadelivery\.net|youtube\.com\/embed|youtu\.be|player\.vimeo\.com)/i.test(
-    url
-  )
-}
 
 export default function CoursePlayerPage() {
   const { unitId } = useParams()
@@ -122,7 +116,12 @@ export default function CoursePlayerPage() {
       ? lessons[activeIndex + 1]
       : null
 
-  const { data: playData, isLoading: playLoading } = useQuery({
+  const {
+    data: playData,
+    isLoading: playLoading,
+    error: playError,
+    refetch: refetchPlay,
+  } = useQuery({
     queryKey: ['lesson-play', activeLessonId, user?.id],
     queryFn: async () => {
       const res = await api.get(`/api/lessons/${activeLessonId}/play`)
@@ -152,6 +151,13 @@ export default function CoursePlayerPage() {
         variant: 'success',
       })
     },
+    onError: (err) => {
+      toast({
+        title: 'Could not update progress',
+        description: err.response?.data?.error || err.message,
+        variant: 'error',
+      })
+    },
   })
 
   const selectLesson = (lessonId) => {
@@ -166,7 +172,7 @@ export default function CoursePlayerPage() {
 
   if (unitError?.response?.status === 403) {
     return (
-      <div className="min-h-[calc(100vh-2.75rem)] bg-[#FAF7F5] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAF7F5] flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-3xl bg-white border border-[#EFEBE9] shadow-sm p-8 text-center space-y-4">
           <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FAF7F5] border border-[#EFEBE9] text-[#3E2723] flex items-center justify-center">
             <Lock className="h-5 w-5" />
@@ -222,26 +228,62 @@ export default function CoursePlayerPage() {
 
   if (unitLoading) {
     return (
-      <div className="min-h-[calc(100vh-2.75rem)] bg-[#FAF7F5] flex items-center justify-center">
+      <div className="min-h-screen bg-[#FAF7F5] flex items-center justify-center">
         <Loader2 className="h-7 w-7 text-[#3E2723] animate-spin" />
       </div>
     )
   }
 
+  if (unitError) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F5] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-3xl bg-white border border-[#EFEBE9] shadow-sm p-8 text-center space-y-4">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FAF7F5] border border-[#EFEBE9] text-red-700 flex items-center justify-center">
+            <AlertCircle className="h-5 w-5" />
+          </div>
+          <h1 className="font-serif text-xl font-bold text-[#3E2723]">
+            Unable to load unit
+          </h1>
+          <p className="text-xs sm:text-sm text-[#6D4C41]">
+            {unitError.response?.data?.error || unitError.message || 'Please try again.'}
+          </p>
+          <Link
+            to="/dashboard"
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#3E2723] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Dashboard</span>
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  // Strictly gate playback URLs through GET /api/lessons/:lessonId/play (`playData`)
   const watermarkName = playData?.watermark?.full_name || user?.full_name || 'Student'
   const watermarkEmail = playData?.watermark?.email || user?.email || ''
-  const embedSrc =
-    playData?.embed_url ||
-    activeLesson?.embed_url ||
-    (isEmbedUrl(playData?.video_url) ? playData?.video_url : null)
-  const videoSrc = playData?.video_url || activeLesson?.video_url
-  const isLocalBlob = Boolean(playData?.is_local_blob || videoSrc?.startsWith('blob:'))
-  const usedFallbackAfterRefresh = Boolean(playData?.used_fallback_after_refresh)
+  const playedLesson = playData?.lesson || null
+  const videoProvider =
+    playData?.video_provider ||
+    playedLesson?.video_provider ||
+    playedLesson?.videoProvider ||
+    'youtube'
+  const isYouTubeLesson = videoProvider === 'youtube'
+  const youtubeEmbedUrl =
+    playData && isYouTubeLesson
+      ? getYouTubeEmbedUrl(
+          playData.embed_url ||
+            playedLesson?.embed_url ||
+            playedLesson?.video_url ||
+            playData.video_url
+        )
+      : null
+  const videoSrc = playData && !isYouTubeLesson ? playData.video_url || playedLesson?.video_url : null
 
   return (
-    <div className="min-h-[calc(100vh-2.75rem)] bg-[#FAF7F5] text-[#2B1B17] flex flex-col">
+    <div className="min-h-screen bg-[#FAF7F5] text-[#2B1B17] flex flex-col">
       {/* Player Header */}
-      <header className="sticky top-11 z-30 h-14 bg-white/95 backdrop-blur border-b border-[#EFEBE9] px-4 sm:px-6 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-[#EFEBE9] px-4 sm:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <Link
             to="/dashboard"
@@ -303,29 +345,12 @@ export default function CoursePlayerPage() {
               {activeLesson && (
                 <div className="flex items-center justify-between gap-2 text-[11px] text-[#D7CCC8]">
                   <span className="inline-flex items-center gap-1.5 font-mono">
-                    {isLocalBlob ? (
-                      <>
-                        <Sparkles className="h-3 w-3 text-[#C59B6D]" />
-                        <span className="text-[#FAF7F5]">
-                          Playing Local Uploaded Video (blob:)
-                        </span>
-                      </>
-                    ) : embedSrc ? (
-                      <>
-                        <Video className="h-3 w-3 text-[#C59B6D]" />
-                        <span>Hosted Embed Preview</span>
-                      </>
-                    ) : usedFallbackAfterRefresh ? (
-                      <>
-                        <Video className="h-3 w-3 text-[#C59B6D]" />
-                        <span>Sample Fallback Stream (local file cleared on refresh)</span>
-                      </>
-                    ) : (
-                      <>
-                        <Video className="h-3 w-3 text-[#C59B6D]" />
-                        <span>Adaptive HLS Stream</span>
-                      </>
-                    )}
+                    <Video className="h-3 w-3 text-[#C59B6D]" />
+                    <span className="text-[#FAF7F5]">
+                      {youtubeEmbedUrl
+                        ? 'YouTube Unlisted Stream'
+                        : 'Protected Lecture Stream'}
+                    </span>
                   </span>
                   <span className="hidden sm:inline font-mono text-[10px] text-[#A1887F]">
                     DRM Watermark Active
@@ -345,16 +370,41 @@ export default function CoursePlayerPage() {
                   <div className="absolute inset-0 flex items-center justify-center">
                     <Loader2 className="h-8 w-8 animate-spin text-white" />
                   </div>
-                ) : embedSrc ? (
+                ) : playError ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#231714] text-white space-y-3">
+                    {playError.response?.status === 403 ? (
+                      <Lock className="h-9 w-9 text-[#C59B6D]" />
+                    ) : (
+                      <AlertCircle className="h-9 w-9 text-[#C59B6D]" />
+                    )}
+                    <p className="font-serif text-base font-bold">
+                      {playError.response?.status === 403
+                        ? 'Enrollment required to play this lecture'
+                        : 'Playback unavailable'}
+                    </p>
+                    <p className="text-xs text-[#D7CCC8] max-w-md">
+                      {playError.response?.data?.error ||
+                        playError.message ||
+                        'Could not verify playback access.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => refetchPlay()}
+                      className="rounded-full bg-white/15 hover:bg-white/25 px-4 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      Retry Playback
+                    </button>
+                  </div>
+                ) : youtubeEmbedUrl ? (
                   <iframe
-                    key={embedSrc}
-                    src={embedSrc}
+                    key={youtubeEmbedUrl}
+                    src={youtubeEmbedUrl}
                     title={activeLesson.title}
-                    allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
+                    className="w-full h-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                     allowFullScreen
-                    className="w-full h-full border-0 bg-black"
                   />
-                ) : videoError ? (
+                ) : !videoSrc || videoError ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#231714] text-white">
                     <img
                       src="/images/lecture-poster.jpg"
@@ -366,7 +416,10 @@ export default function CoursePlayerPage() {
                       <p className="font-serif text-lg font-bold">{activeLesson.title}</p>
                       <button
                         type="button"
-                        onClick={() => setVideoError(false)}
+                        onClick={() => {
+                          setVideoError(false)
+                          refetchPlay()
+                        }}
                         className="rounded-full bg-white/15 hover:bg-white/25 px-4 py-1.5 text-xs font-semibold cursor-pointer"
                       >
                         Retry Video
@@ -377,7 +430,7 @@ export default function CoursePlayerPage() {
                   <video
                     key={videoSrc}
                     src={videoSrc}
-                    poster={isLocalBlob ? undefined : '/images/lecture-poster.jpg'}
+                    poster="/images/lecture-poster.jpg"
                     controls
                     playsInline
                     preload="metadata"
@@ -533,7 +586,7 @@ export default function CoursePlayerPage() {
 
         {/* Right Syllabus Sidebar */}
         {sidebarOpen && (
-          <aside className="w-full lg:w-86 shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-[#EFEBE9] flex flex-col lg:max-h-[calc(100vh-6.25rem)] lg:sticky lg:top-[6.25rem]">
+          <aside className="w-full lg:w-86 shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-[#EFEBE9] flex flex-col lg:max-h-[calc(100vh-3.5rem)] lg:sticky lg:top-14">
             <div className="p-5 border-b border-[#EFEBE9] space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -582,7 +635,11 @@ export default function CoursePlayerPage() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-[10px] font-semibold text-[#8D6E63]">
                           {String(idx + 1).padStart(2, '0')}
-                          {lesson.is_local_blob ? ' • LOCAL' : ''}
+                          {lesson.videoProvider === 'youtube' || lesson.video_provider === 'youtube'
+                            ? ' • YOUTUBE'
+                            : lesson.is_local_blob
+                            ? ' • LOCAL'
+                            : ''}
                         </span>
                         <span className="font-mono text-[10px] text-[#8D6E63]">
                           {formatDuration(lesson.duration_seconds)}

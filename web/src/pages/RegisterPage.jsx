@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Loader2, ArrowRight } from 'lucide-react'
+import { Loader2, ArrowRight, AlertCircle } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -13,14 +13,24 @@ export default function RegisterPage() {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const { register } = useAuth()
+  const { user, register } = useAuth()
   const { toast } = useToast()
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (user) {
+      navigate(user.role === 'admin' ? '/admin' : '/dashboard', { replace: true })
+    }
+  }, [user, navigate])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
 
+    if (fullName.trim().length < 2) {
+      setError('Please enter your full name (at least 2 characters).')
+      return
+    }
     if (password.length < 8) {
       setError('Password must be at least 8 characters.')
       return
@@ -32,11 +42,11 @@ export default function RegisterPage() {
 
     setSubmitting(true)
     try {
-      await register({ full_name: fullName, email, password })
+      await register({ full_name: fullName.trim(), email: email.trim(), password })
       toast({ title: 'Account created', variant: 'success' })
       navigate('/dashboard', { replace: true })
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not create account.')
+      setError(err.response?.data?.error || err.message || 'Could not create account.')
     } finally {
       setSubmitting(false)
     }
@@ -73,8 +83,9 @@ export default function RegisterPage() {
         </p>
 
         {error && (
-          <div className="mb-4 rounded-xl border border-[#5D4037] bg-white px-3.5 py-2.5 text-xs text-[#3E2723]">
-            {error}
+          <div className="mb-4 rounded-xl border border-red-300 bg-white px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{error}</span>
           </div>
         )}
 

@@ -168,11 +168,11 @@ func (h *PaymentsHandler) VerifyPayment(c *gin.Context) {
 	}
 
 	// Ensure reference belongs to this user
-	var txUserID uuid.UUID
+	var txUserID, txUnitID uuid.UUID
 	var status string
 	err := h.db.QueryRow(c.Request.Context(), `
-		SELECT user_id, status FROM payment_transactions WHERE reference = $1
-	`, reference).Scan(&txUserID, &status)
+		SELECT user_id, unit_id, status FROM payment_transactions WHERE reference = $1
+	`, reference).Scan(&txUserID, &txUnitID, &status)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Transaction not found"})
@@ -186,7 +186,11 @@ func (h *PaymentsHandler) VerifyPayment(c *gin.Context) {
 		return
 	}
 	if status == "success" {
-		c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Unit is already unlocked!"})
+		c.JSON(http.StatusOK, gin.H{
+			"status":  "success",
+			"unit_id": txUnitID,
+			"message": "Unit is already unlocked!",
+		})
 		return
 	}
 
@@ -235,6 +239,7 @@ func (h *PaymentsHandler) VerifyPayment(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
+		"unit_id": txUnitID,
 		"message": "Payment verified and unit unlocked!",
 	})
 }
@@ -349,59 +354,4 @@ func (h *PaymentsHandler) fulfillSuccessfulPayment(ctx context.Context, referenc
 	}
 
 	return tx.Commit(ctx)
-}
-
-type bunnyWebhookPayload struct {
-	VideoLibraryID int64  `json:"VideoLibraryId"`
-	VideoGuid      string `json:"VideoGuid"`
-	Status         int    `json:"Status"`
-}
-
-// BunnyWebhook receives Bunny Stream encoding lifecycle events and marks lessons 'ready'.
-// Bunny Status codes: 0=Queued, 1=Processing, 2=Encoding, 3=Finished, 4=ResolutionFinished, 5=Failed, 6=PresignedUploadStarted, 7=PresignedUploadFinished, 8=PresignedUploadFailed.
-func (h *PaymentsHandler) BunnyWebhook(c *gin.Context) {
-	if h.cfg.BunnyWebhookSecret != "" {
-		provided := c.Query("secret")
-		if provided == "" {
-			provided = c.GetHeader("X-Bunny-Webhook-Secret")
-		}
-		if provided != h.cfg.BunnyWebhookSecret {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid webhook secret"})
-			return
-		}
-	}
-
-	var payload bunnyWebhookPayload
-	if err := c.ShouldBindJSON(&payload); err != nil || payload.VideoGuid == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Bunny webhook payload"})
-		return
-	}
-
-	var nextStatus string
-	switch payload.Status {
-	case 3, 4:
-		nextStatus = "ready"
-	case 5, 8:
-		nextStatus = "failed"
-	case 0, 1, 2, 7:
-		nextStatus = "processing"
-	default:
-		nextStatus = "uploading"
-	}
-
-	_, err := h.db.Exec(c.Request.Context(), `
-		UPDATE lessons
-		SET status = $2, updated_at = NOW()
-		WHERE bunny_video_id = $1
-	`, payload.VideoGuid, nextStatus)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update lesson status"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"received": true,
-		"video_id": payload.VideoGuid,
-		"status":   nextStatus,
-	})
 }

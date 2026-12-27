@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Search,
   Play,
@@ -10,13 +10,17 @@ import {
   Clock,
   FileText,
   X,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react'
 import AppShell from '../components/AppShell'
 import MpesaCheckoutModal from '../components/MpesaCheckoutModal'
 import { ProgressRing, UnitVisualBanner } from '../components/AcademyGraphics'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
 import api from '../lib/api'
-import { formatDuration } from '../data/mockData'
+import { formatDuration } from '../lib/format'
 
 function formatShortDate(isoDate) {
   if (!isoDate) return 'Admin'
@@ -33,11 +37,89 @@ function formatShortDate(isoDate) {
 
 export default function DashboardPage() {
   const { user } = useAuth()
+  const { toast } = useToast()
+  const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
   const searchInputRef = useRef(null)
+  const verifiedRefRef = useRef(null)
 
   const [filter, setFilter] = useState('all') // 'all' | 'enrolled' | 'locked'
   const [search, setSearch] = useState('')
   const [checkoutUnit, setCheckoutUnit] = useState(null)
+  const [verifyBanner, setVerifyBanner] = useState(null) // { state: 'verifying' | 'success' | 'error', message, unitId }
+
+  // Verify Paystack redirect callback (?payment=verify&reference=KGT-...)
+  useEffect(() => {
+    const reference = (
+      searchParams.get('reference') ||
+      searchParams.get('trxref') ||
+      ''
+    ).trim()
+    if (!reference || verifiedRefRef.current === reference) return
+    verifiedRefRef.current = reference
+
+    let cancelled = false
+    setVerifyBanner({
+      state: 'verifying',
+      message: `Confirming Paystack payment (${reference})…`,
+      unitId: null,
+    })
+
+    ;(async () => {
+      try {
+        const res = await api.post(
+          `/api/payments/verify/${encodeURIComponent(reference)}`
+        )
+        if (cancelled) return
+
+        const result = res.data || {}
+        if (result.status === 'success') {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['units'] }),
+            queryClient.invalidateQueries({ queryKey: ['unit-lessons'] }),
+            queryClient.invalidateQueries({ queryKey: ['admin-units'] }),
+            queryClient.invalidateQueries({ queryKey: ['admin-enrollments'] }),
+          ])
+          const msg = result.message || 'Payment verified and unit unlocked!'
+          setVerifyBanner({
+            state: 'success',
+            message: msg,
+            unitId: result.unit_id || null,
+          })
+          toast({
+            title: 'Payment confirmed',
+            description: msg,
+            variant: 'success',
+          })
+        } else {
+          const msg =
+            result.message || `Payment status: ${result.status || 'pending'}.`
+          setVerifyBanner({ state: 'error', message: msg, unitId: null })
+          toast({ title: 'Payment pending', description: msg, variant: 'info' })
+        }
+      } catch (err) {
+        if (cancelled) return
+        const msg =
+          err.response?.data?.error ||
+          err.message ||
+          'Could not verify Paystack payment.'
+        setVerifyBanner({ state: 'error', message: msg, unitId: null })
+        toast({
+          title: 'Payment verification failed',
+          description: msg,
+          variant: 'error',
+        })
+      } finally {
+        if (!cancelled) {
+          setSearchParams({}, { replace: true })
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [searchParams, setSearchParams, queryClient, toast])
 
   // Keyboard "/" shortcut to jump to unit search
   useEffect(() => {
@@ -55,8 +137,8 @@ export default function DashboardPage() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['units'],
+  const { data, isLoading, error: unitsError, refetch: refetchUnits } = useQuery({
+    queryKey: ['units', user?.id],
     queryFn: async () => {
       const res = await api.get('/api/units')
       return res.data
@@ -116,6 +198,73 @@ export default function DashboardPage() {
   return (
     <AppShell>
       <div className="w-full px-5 sm:px-8 lg:px-10 py-6 sm:py-8 space-y-7">
+        {/* Paystack Verification Banner */}
+        {verifyBanner && (
+          <div
+            className={`rounded-2xl border px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs ${
+              verifyBanner.state === 'success'
+                ? 'bg-white border-[#3E2723] text-[#3E2723]'
+                : verifyBanner.state === 'error'
+                ? 'bg-white border-red-300 text-red-800'
+                : 'bg-white border-[#D7CCC8] text-[#3E2723]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {verifyBanner.state === 'verifying' ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#3E2723] shrink-0" />
+              ) : verifyBanner.state === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 text-[#3E2723] shrink-0" />
+              ) : (
+                <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+              )}
+              <span className="font-medium">{verifyBanner.message}</span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {verifyBanner.state === 'success' && verifyBanner.unitId && (
+                <Link
+                  to={`/units/${verifyBanner.unitId}`}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2B1B17]"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>Open Unlocked Unit</span>
+                </Link>
+              )}
+              {verifyBanner.state !== 'verifying' && (
+                <button
+                  type="button"
+                  onClick={() => setVerifyBanner(null)}
+                  className="rounded-full p-1 text-[#8D6E63] hover:text-[#3E2723] cursor-pointer"
+                  aria-label="Dismiss notice"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* API Error Banner */}
+        {unitsError && (
+          <div className="rounded-2xl bg-white border border-red-300 px-4 py-3.5 flex items-center justify-between gap-3 text-xs text-red-800">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+              <span>
+                {unitsError.response?.data?.error ||
+                  unitsError.message ||
+                  'Failed to load ATP units from the server.'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => refetchUnits()}
+              className="rounded-full border border-[#D7CCC8] bg-white px-3.5 py-1 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5] cursor-pointer shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         {/* Crisp Header + Compact Summary Strip */}
         <section className="space-y-5">
           <div className="flex items-end justify-between gap-4">
@@ -379,12 +528,14 @@ export default function DashboardPage() {
                                   style={{ width: `${pct}%` }}
                                 />
                               </div>
-                              <div className="flex items-center justify-end text-[11px] text-[#8D6E63]">
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="h-3 w-3" />
-                                  {formatDuration(unit.total_duration_seconds)} total
-                                </span>
-                              </div>
+                              {unit.total_duration_seconds > 0 && (
+                                <div className="flex items-center justify-end text-[11px] text-[#8D6E63]">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="h-3 w-3" />
+                                    {formatDuration(unit.total_duration_seconds)} total
+                                  </span>
+                                </div>
+                              )}
                             </div>
 
                             <Link
@@ -439,8 +590,11 @@ export default function DashboardPage() {
                           <div className="flex items-center justify-between text-[11px] text-[#8D6E63]">
                             <span className="inline-flex items-center gap-1">
                               <Clock className="h-3 w-3" />
-                              {unit.lesson_count} classes &bull;{' '}
-                              {formatDuration(unit.total_duration_seconds)}
+                              {unit.lesson_count}{' '}
+                              {unit.lesson_count === 1 ? 'class' : 'classes'}
+                              {unit.total_duration_seconds > 0
+                                ? ` • ${formatDuration(unit.total_duration_seconds)}`
+                                : ''}
                             </span>
                             <span className="inline-flex items-center gap-1 font-medium text-[#5D4037]">
                               <FileText className="h-3 w-3" />

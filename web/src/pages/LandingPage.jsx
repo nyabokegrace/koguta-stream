@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
@@ -8,13 +8,12 @@ import {
   Smartphone,
   ShieldCheck,
   Clock,
-  RotateCcw,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { UnitVisualBanner } from '../components/AcademyGraphics'
 import { useAuth } from '../context/AuthContext'
 import api from '../lib/api'
-import { formatDuration } from '../data/mockData'
+import { formatDuration } from '../lib/format'
 
 const STEPS = [
   { num: '01', icon: BookOpen, title: 'Pick Units', caption: 'Choose any ATP 100–108 unit' },
@@ -23,8 +22,7 @@ const STEPS = [
 ]
 
 export default function LandingPage() {
-  const { isAuthenticated, switchRole, resetDemo } = useAuth()
-  const navigate = useNavigate()
+  const { isAuthenticated, isAdmin } = useAuth()
 
   const { data: units = [] } = useQuery({
     queryKey: ['public-units'],
@@ -36,15 +34,10 @@ export default function LandingPage() {
 
   const totalLessons = units.reduce((sum, u) => sum + (u.lesson_count || 0), 0)
 
-  const handleOpenAdmin = () => {
-    switchRole('admin')
-    navigate('/admin')
-  }
-
   return (
     <div className="min-h-screen bg-[#FAF7F5] text-[#2B1B17]">
       {/* Header */}
-      <header className="sticky top-11 z-30 bg-white/90 backdrop-blur-md border-b border-[#EFEBE9]">
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#EFEBE9]">
         <div className="w-full px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-4">
           <Link to="/">
             <BrandLogo subtitle />
@@ -53,14 +46,15 @@ export default function LandingPage() {
           <div className="flex items-center gap-2.5">
             {isAuthenticated ? (
               <>
-                <button
-                  type="button"
-                  onClick={handleOpenAdmin}
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-white px-4 py-2 text-xs font-semibold text-[#5D4037] hover:text-[#3E2723] hover:bg-[#FAF7F5] transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>Siwolo Admin</span>
-                </button>
+                {isAdmin && (
+                  <Link
+                    to="/admin"
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-white px-4 py-2 text-xs font-semibold text-[#5D4037] hover:text-[#3E2723] hover:bg-[#FAF7F5] transition-colors"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Admin Portal</span>
+                  </Link>
+                )}
                 <Link
                   to="/dashboard"
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#2B1B17] transition-colors"
@@ -109,20 +103,30 @@ export default function LandingPage() {
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
-                  to="/dashboard"
+                  to={isAuthenticated ? '/dashboard' : '/register'}
                   className="inline-flex items-center gap-2 rounded-full bg-[#3E2723] px-6 py-3.5 text-sm font-semibold text-white hover:bg-[#2B1B17] shadow-sm transition-all hover:shadow-md"
                 >
-                  <span>Explore Dashboard</span>
+                  <span>{isAuthenticated ? 'Open Dashboard' : 'Get Started'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </Link>
-                <button
-                  type="button"
-                  onClick={handleOpenAdmin}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#D7CCC8] bg-white px-5 py-3.5 text-sm font-semibold text-[#3E2723] hover:bg-[#FAF7F5] transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="h-4 w-4 text-[#8D6E63]" />
-                  <span>Admin View</span>
-                </button>
+                {isAuthenticated ? (
+                  isAdmin && (
+                    <Link
+                      to="/admin"
+                      className="inline-flex items-center gap-2 rounded-full border border-[#D7CCC8] bg-white px-5 py-3.5 text-sm font-semibold text-[#3E2723] hover:bg-[#FAF7F5] transition-colors"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-[#8D6E63]" />
+                      <span>Admin Portal</span>
+                    </Link>
+                  )
+                ) : (
+                  <Link
+                    to="/login"
+                    className="inline-flex items-center gap-2 rounded-full border border-[#D7CCC8] bg-white px-5 py-3.5 text-sm font-semibold text-[#3E2723] hover:bg-[#FAF7F5] transition-colors"
+                  >
+                    <span>Sign In</span>
+                  </Link>
+                )}
               </div>
 
               {/* Compact Metric Chips */}
@@ -262,7 +266,10 @@ export default function LandingPage() {
                 <div className="pt-3 border-t border-[#EFEBE9] flex items-center justify-between text-[11px] text-[#5D4037]">
                   <span className="inline-flex items-center gap-1 font-medium">
                     <Clock className="h-3.5 w-3.5 text-[#8D6E63]" />
-                    {unit.lesson_count} classes &bull; {formatDuration(unit.total_duration_seconds)}
+                    {unit.lesson_count} {unit.lesson_count === 1 ? 'class' : 'classes'}
+                    {unit.total_duration_seconds > 0
+                      ? ` • ${formatDuration(unit.total_duration_seconds)}`
+                      : ''}
                   </span>
                   <span className="inline-flex items-center gap-1 font-semibold text-[#3E2723]">
                     <FileText className="h-3.5 w-3.5 text-[#8D6E63]" />
@@ -279,17 +286,7 @@ export default function LandingPage() {
       <footer className="bg-white border-t border-[#EFEBE9]">
         <div className="w-full px-5 sm:px-8 lg:px-12 py-5 flex items-center justify-between text-xs text-[#8D6E63]">
           <span className="font-serif font-bold text-[#3E2723]">Koguta Academy</span>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={resetDemo}
-              className="inline-flex items-center gap-1.5 font-medium text-[#5D4037] hover:text-[#3E2723] cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reset Demo</span>
-            </button>
-            <span>&copy; {new Date().getFullYear()}</span>
-          </div>
+          <span>&copy; {new Date().getFullYear()} Koguta Academy</span>
         </div>
       </footer>
     </div>

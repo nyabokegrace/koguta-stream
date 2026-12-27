@@ -1,13 +1,8 @@
 package handlers
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -23,16 +18,14 @@ import (
 )
 
 type AdminHandler struct {
-	db         *pgxpool.Pool
-	cfg        *config.Config
-	httpClient *http.Client
+	db  *pgxpool.Pool
+	cfg *config.Config
 }
 
 func NewAdminHandler(db *pgxpool.Pool, cfg *config.Config) *AdminHandler {
 	return &AdminHandler{
-		db:         db,
-		cfg:        cfg,
-		httpClient: &http.Client{Timeout: 20 * time.Second},
+		db:  db,
+		cfg: cfg,
 	}
 }
 
@@ -187,41 +180,106 @@ func (h *AdminHandler) UpdateUnit(c *gin.Context) {
 	})
 }
 
-type initVideoRequest struct {
-	UnitID      uuid.UUID `json:"unit_id" binding:"required"`
-	Title       string    `json:"title" binding:"required,min=2,max=255"`
-	Description string    `json:"description"`
-	NotesPDFURL string    `json:"notes_pdf_url"`
-	SortOrder   int       `json:"sort_order"`
+type adminLessonSummary struct {
+	models.Lesson
+	UnitCode  string `json:"unit_code"`
+	UnitTitle string `json:"unit_title"`
 }
 
-type bunnyCreateVideoResponse struct {
-	GUID  string `json:"guid"`
-	Title string `json:"title"`
+// ListLessons returns all lessons across units ordered by most recently created.
+func (h *AdminHandler) ListLessons(c *gin.Context) {
+	rows, err := h.db.Query(c.Request.Context(), `
+		SELECT
+			l.id, l.unit_id, l.title, l.description,
+			l.video_provider, l.video_url, l.embed_url,
+			l.status, l.notes_pdf_url, l.duration_seconds, l.sort_order,
+			l.created_at, l.updated_at,
+			u.code, u.title
+		FROM lessons l
+		JOIN units u ON u.id = l.unit_id
+		ORDER BY l.created_at DESC, l.sort_order DESC
+		LIMIT 100
+	`)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load lessons"})
+		return
+	}
+	defer rows.Close()
+
+	lessons := make([]adminLessonSummary, 0)
+	for rows.Next() {
+		var l adminLessonSummary
+		if err := rows.Scan(
+			&l.ID, &l.UnitID, &l.Title, &l.Description,
+			&l.VideoProvider, &l.VideoURL, &l.EmbedURL,
+			&l.Status, &l.NotesPDFURL, &l.DurationSeconds, &l.SortOrder,
+			&l.CreatedAt, &l.UpdatedAt,
+			&l.UnitCode, &l.UnitTitle,
+		); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to parse lessons"})
+			return
+		}
+		lessons = append(lessons, l)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"lessons": lessons})
 }
 
-// InitVideo creates a video object in Bunny Stream (library 633941), inserts a lesson row,
-// and returns pre-signed TUS upload credentials for direct browser-to-Bunny upload.
-func (h *AdminHandler) InitVideo(c *gin.Context) {
-	var req initVideoRequest
+type createLessonRequest struct {
+	UnitID          uuid.UUID `json:"unit_id" binding:"required"`
+	Title           string    `json:"title" binding:"required,min=2,max=255"`
+	Description     string    `json:"description"`
+	VideoProvider   string    `json:"video_provider"`
+	VideoURL        string    `json:"video_url"`
+	EmbedURL        string    `json:"embed_url"`
+	NotesPDFURL     string    `json:"notes_pdf_url"`
+	DurationSeconds int       `json:"duration_seconds"`
+	DurationMinutes int       `json:"duration_minutes"`
+	SortOrder       int       `json:"sort_order"`
+}
+
+// CreateLesson publishes a new lesson (defaulting to YouTube Unlisted embed) into a unit's syllabus.
+func (h *AdminHandler) CreateLesson(c *gin.Context) {
+	var req createLessonRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Unit ID and lecture title are required"})
 		return
 	}
 
-	if h.cfg.BunnyAPIKey == "" {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Bunny Stream API key is not configured on the server"})
-		return
-	}
-
-	// Ensure unit exists and compute default sort_order if omitted
-	var unitCode string
-	if err := h.db.QueryRow(c.Request.Context(), `SELECT code FROM units WHERE id = $1`, req.UnitID).Scan(&unitCode); err != nil {
+	var unitCode, unitTitle string
+	if err := h.db.QueryRow(c.Request.Context(), `SELECT code, title FROM units WHERE id = $1`, req.UnitID).Scan(&unitCode, &unitTitle); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Selected unit not found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify unit"})
+		return
+	}
+
+	provider := strings.ToLower(strings.TrimSpace(req.VideoProvider))
+	if provider == "" {
+		provider = "youtube"
+	}
+
+	videoURL := strings.TrimSpace(req.VideoURL)
+	embedURL := strings.TrimSpace(req.EmbedURL)
+
+	if provider == "youtube" {
+		source := videoURL
+		if source == "" {
+			source = embedURL
+		}
+		videoID, resolvedEmbed, ok := BuildYouTubeEmbedURL(source)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Please provide a valid YouTube Unlisted URL or 11-character video ID"})
+			return
+		}
+		if videoURL == "" {
+			videoURL = "https://youtu.be/" + videoID
+		}
+		embedURL = resolvedEmbed
+	} else if videoURL == "" && embedURL == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A video URL is required"})
 		return
 	}
 
@@ -232,80 +290,58 @@ func (h *AdminHandler) InitVideo(c *gin.Context) {
 		`, req.UnitID).Scan(&sortOrder)
 	}
 
-	// Step 1: Create video object in Bunny Stream
-	bunnyTitle := fmt.Sprintf("[%s] %s", unitCode, strings.TrimSpace(req.Title))
-	payloadBytes, _ := json.Marshal(map[string]string{"title": bunnyTitle})
-
-	bunnyURL := fmt.Sprintf("https://video.bunnycdn.com/library/%s/videos", h.cfg.BunnyLibraryID)
-	httpReq, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, bunnyURL, bytes.NewReader(payloadBytes))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to build Bunny Stream request"})
-		return
-	}
-	httpReq.Header.Set("AccessKey", h.cfg.BunnyAPIKey)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-
-	resp, err := h.httpClient.Do(httpReq)
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to reach Bunny Stream API"})
-		return
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		c.JSON(http.StatusBadGateway, gin.H{
-			"error":   "Bunny Stream rejected video creation",
-			"details": string(respBody),
-		})
-		return
+	durationSeconds := req.DurationSeconds
+	if durationSeconds <= 0 && req.DurationMinutes > 0 {
+		durationSeconds = req.DurationMinutes * 60
 	}
 
-	var bunnyResp bunnyCreateVideoResponse
-	if err := json.Unmarshal(respBody, &bunnyResp); err != nil || bunnyResp.GUID == "" {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Invalid response from Bunny Stream"})
-		return
-	}
-
-	// Step 2: Persist lesson in PostgreSQL
 	var lesson models.Lesson
-	err = h.db.QueryRow(c.Request.Context(), `
-		INSERT INTO lessons (unit_id, title, description, bunny_video_id, status, notes_pdf_url, sort_order)
-		VALUES ($1, $2, $3, $4, 'uploading', $5, $6)
-		RETURNING id, unit_id, title, description, bunny_video_id, status, notes_pdf_url, duration_seconds, sort_order, created_at, updated_at
-	`, req.UnitID, strings.TrimSpace(req.Title), strings.TrimSpace(req.Description), bunnyResp.GUID, strings.TrimSpace(req.NotesPDFURL), sortOrder).Scan(
-		&lesson.ID, &lesson.UnitID, &lesson.Title, &lesson.Description, &lesson.BunnyVideoID,
+	err := h.db.QueryRow(c.Request.Context(), `
+		INSERT INTO lessons (unit_id, title, description, video_provider, video_url, embed_url, status, notes_pdf_url, duration_seconds, sort_order)
+		VALUES ($1, $2, $3, $4, $5, $6, 'ready', $7, $8, $9)
+		RETURNING id, unit_id, title, description, video_provider, video_url, embed_url, status, notes_pdf_url, duration_seconds, sort_order, created_at, updated_at
+	`, req.UnitID, strings.TrimSpace(req.Title), strings.TrimSpace(req.Description), provider, videoURL, embedURL, strings.TrimSpace(req.NotesPDFURL), durationSeconds, sortOrder).Scan(
+		&lesson.ID, &lesson.UnitID, &lesson.Title, &lesson.Description,
+		&lesson.VideoProvider, &lesson.VideoURL, &lesson.EmbedURL,
 		&lesson.Status, &lesson.NotesPDFURL, &lesson.DurationSeconds, &lesson.SortOrder,
 		&lesson.CreatedAt, &lesson.UpdatedAt,
 	)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Video created on Bunny Stream but failed to save lesson"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save lesson"})
 		return
 	}
 
-	// Step 3: Compute TUS upload SHA256 signature:
-	// SHA256(library_id + api_key + expiration_time + video_id)
-	expirationTime := time.Now().Add(24 * time.Hour).Unix()
-	signature := GenerateBunnyTUSSignature(h.cfg.BunnyLibraryID, h.cfg.BunnyAPIKey, expirationTime, bunnyResp.GUID)
-
 	c.JSON(http.StatusCreated, gin.H{
-		"lesson": lesson,
-		"tus": gin.H{
-			"endpoint":                "https://video.bunnycdn.com/tusupload",
-			"library_id":              h.cfg.BunnyLibraryID,
-			"video_id":                bunnyResp.GUID,
-			"expiration_time":         expirationTime,
-			"authorization_signature": signature,
-		},
+		"lesson":     lesson,
+		"unit_code":  unitCode,
+		"unit_title": unitTitle,
 	})
 }
 
-// GenerateBunnyTUSSignature computes SHA256(libraryId + apiKey + expirationTime + videoId).
-func GenerateBunnyTUSSignature(libraryID, apiKey string, expirationTime int64, videoID string) string {
-	raw := fmt.Sprintf("%s%s%d%s", libraryID, apiKey, expirationTime, videoID)
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
+// DeleteLesson removes a lesson from a unit syllabus.
+func (h *AdminHandler) DeleteLesson(c *gin.Context) {
+	lessonID, err := uuid.Parse(c.Param("lessonId"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid lesson ID"})
+		return
+	}
+
+	var deletedTitle string
+	err = h.db.QueryRow(c.Request.Context(), `
+		DELETE FROM lessons WHERE id = $1 RETURNING title
+	`, lessonID).Scan(&deletedTitle)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Lesson not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete lesson"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": fmt.Sprintf("Deleted \"%s\"", deletedTitle),
+	})
 }
 
 // SearchStudents lets the admin search registered students by email or name.
@@ -342,8 +378,10 @@ func (h *AdminHandler) SearchStudents(c *gin.Context) {
 
 type recentEnrollment struct {
 	ID           uuid.UUID `json:"id"`
+	UserID       uuid.UUID `json:"user_id"`
 	UserEmail    string    `json:"user_email"`
 	UserFullName string    `json:"user_full_name"`
+	UnitID       uuid.UUID `json:"unit_id"`
 	UnitCode     string    `json:"unit_code"`
 	UnitTitle    string    `json:"unit_title"`
 	ExpiresAt    time.Time `json:"expires_at"`
@@ -353,12 +391,12 @@ type recentEnrollment struct {
 
 func (h *AdminHandler) ListEnrollments(c *gin.Context) {
 	rows, err := h.db.Query(c.Request.Context(), `
-		SELECT e.id, u.email, u.full_name, un.code, un.title, e.expires_at, e.access_source, e.created_at
+		SELECT e.id, e.user_id, u.email, u.full_name, e.unit_id, un.code, un.title, e.expires_at, e.access_source, e.created_at
 		FROM enrollments e
 		JOIN users u ON u.id = e.user_id
 		JOIN units un ON un.id = e.unit_id
 		ORDER BY e.updated_at DESC
-		LIMIT 50
+		LIMIT 100
 	`)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load enrollments"})
@@ -369,7 +407,7 @@ func (h *AdminHandler) ListEnrollments(c *gin.Context) {
 	list := make([]recentEnrollment, 0)
 	for rows.Next() {
 		var r recentEnrollment
-		if err := rows.Scan(&r.ID, &r.UserEmail, &r.UserFullName, &r.UnitCode, &r.UnitTitle, &r.ExpiresAt, &r.AccessSource, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &r.UserEmail, &r.UserFullName, &r.UnitID, &r.UnitCode, &r.UnitTitle, &r.ExpiresAt, &r.AccessSource, &r.CreatedAt); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to parse enrollments"})
 			return
 		}
@@ -439,7 +477,7 @@ func (h *AdminHandler) GrantEnrollment(c *gin.Context) {
 		VALUES ($1, $2, NOW() + make_interval(days => $3), 'manual_admin', $4)
 		ON CONFLICT (user_id, unit_id)
 		DO UPDATE SET
-			expires_at = GREATEST(enrollments.expires_at, NOW()) + make_interval(days => $3),
+			expires_at = GREATEST(enrollments.expires_at, NOW() + make_interval(days => $3)),
 			access_source = 'manual_admin',
 			granted_by = $4,
 			updated_at = NOW()
@@ -457,6 +495,80 @@ func (h *AdminHandler) GrantEnrollment(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"message":      fmt.Sprintf("Access granted to %s for %s (%s)", studentName, unitCode, unitTitle),
 		"enrollment":   enrollment,
+		"student_name": studentName,
+		"unit_code":    unitCode,
+	})
+}
+
+type revokeEnrollmentRequest struct {
+	Email  string    `json:"email" binding:"required,email"`
+	UnitID uuid.UUID `json:"unit_id" binding:"required"`
+}
+
+// RevokeEnrollment removes an enrollment by student email and unit ID.
+func (h *AdminHandler) RevokeEnrollment(c *gin.Context) {
+	var req revokeEnrollmentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Valid student email and unit selection are required"})
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+
+	var studentName, unitCode string
+	err := h.db.QueryRow(c.Request.Context(), `
+		DELETE FROM enrollments e
+		USING users u, units un
+		WHERE e.user_id = u.id
+		  AND e.unit_id = un.id
+		  AND LOWER(u.email) = $1
+		  AND e.unit_id = $2
+		RETURNING u.full_name, un.code
+	`, email, req.UnitID).Scan(&studentName, &unitCode)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "No active enrollment found for this student and unit"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to revoke enrollment"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":      fmt.Sprintf("Revoked %s access for %s", unitCode, studentName),
+		"student_name": studentName,
+		"unit_code":    unitCode,
+	})
+}
+
+// DeleteEnrollment removes an enrollment record by its enrollment UUID.
+func (h *AdminHandler) DeleteEnrollment(c *gin.Context) {
+	enrollmentID, err := uuid.Parse(c.Param("enrollmentId"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid enrollment ID"})
+		return
+	}
+
+	var studentName, unitCode string
+	err = h.db.QueryRow(c.Request.Context(), `
+		DELETE FROM enrollments e
+		USING users u, units un
+		WHERE e.user_id = u.id
+		  AND e.unit_id = un.id
+		  AND e.id = $1
+		RETURNING u.full_name, un.code
+	`, enrollmentID).Scan(&studentName, &unitCode)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Enrollment not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to revoke enrollment"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":      fmt.Sprintf("Revoked %s access for %s", unitCode, studentName),
 		"student_name": studentName,
 		"unit_code":    unitCode,
 	})

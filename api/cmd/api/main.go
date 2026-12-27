@@ -72,11 +72,10 @@ func main() {
 			auth.GET("/me", middleware.AuthRequired(db, cfg), authHandler.Me)
 		}
 
-		// Public webhooks (verified via HMAC-SHA512 / webhook secret)
+		// Public webhooks (verified via HMAC-SHA512)
 		webhooks := api.Group("/webhooks")
 		{
 			webhooks.POST("/paystack", paymentsHandler.PaystackWebhook)
-			webhooks.POST("/bunny", paymentsHandler.BunnyWebhook)
 		}
 
 		// Authenticated Student & Admin routes
@@ -93,6 +92,7 @@ func main() {
 
 			// Paystack KES / M-PESA payments
 			protected.POST("/payments/initialize", paymentsHandler.InitializePayment)
+			protected.POST("/payments/verify/:reference", paymentsHandler.VerifyPayment)
 			protected.GET("/payments/verify/:reference", paymentsHandler.VerifyPayment)
 
 			// Admin Portal endpoints
@@ -104,17 +104,21 @@ func main() {
 				admin.PUT("/units/:unitId", adminHandler.UpdateUnit)
 				admin.PATCH("/units/:unitId", adminHandler.UpdateUnit)
 
-				admin.POST("/videos/init", adminHandler.InitVideo)
+				admin.GET("/lessons", adminHandler.ListLessons)
+				admin.POST("/lessons", adminHandler.CreateLesson)
+				admin.DELETE("/lessons/:lessonId", adminHandler.DeleteLesson)
 
 				admin.GET("/students", adminHandler.SearchStudents)
 				admin.GET("/enrollments", adminHandler.ListEnrollments)
 				admin.POST("/enrollments/grant", adminHandler.GrantEnrollment)
+				admin.POST("/enrollments/revoke", adminHandler.RevokeEnrollment)
+				admin.DELETE("/enrollments/:enrollmentId", adminHandler.DeleteEnrollment)
 			}
 		}
 	}
 
 	addr := ":" + cfg.Port
-	log.Printf("Koguta Stream API listening on %s (Bunny Library %s)", addr, cfg.BunnyLibraryID)
+	log.Printf("Koguta Stream API listening on %s", addr)
 	if err := r.Run(addr); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

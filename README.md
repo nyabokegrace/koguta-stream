@@ -19,7 +19,7 @@ psql "$DATABASE_URL" -f api/migrations/001_init.sql
 ```bash
 cd api
 cp .env.example .env
-# Fill in DATABASE_URL, JWT_SECRET, BUNNY_* (library 633941), and PAYSTACK_* keys
+# Fill in DATABASE_URL, JWT_SECRET, and PAYSTACK_* keys
 go run ./cmd/api
 ```
 
