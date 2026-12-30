@@ -59,6 +59,52 @@
   background-size: 22px 22px;
 }
 
+@keyframes hof-marquee-left {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes hof-marquee-right {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.hof-marquee-track-left {
+  display: flex;
+  width: max-content;
+  animation: hof-marquee-left var(--hof-duration, 36s) linear infinite;
+  will-change: transform;
+}
+
+.hof-marquee-track-right {
+  display: flex;
+  width: max-content;
+  animation: hof-marquee-right var(--hof-duration, 40s) linear infinite;
+  will-change: transform;
+}
+
+.hof-marquee-container:hover .hof-marquee-track-left,
+.hof-marquee-container:hover .hof-marquee-track-right,
+.hof-marquee-paused .hof-marquee-track-left,
+.hof-marquee-paused .hof-marquee-track-right {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hof-marquee-track-left,
+  .hof-marquee-track-right {
+    animation: none;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -27,7 +27,7 @@ export default function BrandLogo({ compact = false, light = false, subtitle = f
                 light ? 'text-[#D7CCC8]' : 'text-[#8D6E63]'
               }`}
             >
-              KSL ATP Revision
+              KSL Tutelage Program
             </span>
           )}
         </div>

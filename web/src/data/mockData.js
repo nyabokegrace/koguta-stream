@@ -39,7 +39,7 @@ export const INITIAL_USERS = [
   },
   {
     id: DEFAULT_ADMIN_ID,
-    full_name: 'Adv. Siwolo Koguta',
+    full_name: 'Adv. Peter O. Siwolo',
     email: 'siwolo@kogutaacademy.com',
     role: 'admin',
     phone: '0722 890 123',
@@ -91,7 +91,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 1,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-101',
@@ -104,7 +104,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 2,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-102',
@@ -117,7 +117,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 3,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-103',
@@ -130,7 +130,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 4,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-104',
@@ -143,7 +143,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 5,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-105',
@@ -156,7 +156,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 6,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-106',
@@ -169,7 +169,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 7,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-107',
@@ -182,7 +182,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 8,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
   {
     id: 'unit-atp-108',
@@ -195,7 +195,7 @@ export const INITIAL_UNITS = [
     access_duration_days: 180,
     is_active: true,
     sort_order: 9,
-    lecturer: 'Adv. Siwolo Koguta',
+    lecturer: 'Adv. Peter O. Siwolo',
   },
 ]
 

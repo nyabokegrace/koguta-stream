@@ -59,7 +59,7 @@ export default function LoginPage() {
             <BrandLogo light />
           </Link>
           <p className="font-serif text-3xl font-semibold text-white leading-snug max-w-md">
-            Structured KSL Bar Exam revision.
+            KSL Tutelage Program class recordings.
           </p>
         </div>
       </div>
@@ -74,7 +74,7 @@ export default function LoginPage() {
 
         <h1 className="font-serif text-3xl font-bold text-[#3E2723]">Sign In</h1>
         <p className="text-xs text-[#8D6E63] mt-1 mb-6">
-          Access your ATP classes &amp; PDF notes. Single-device session protection is active.
+          Access your ATP class recordings. Single-device session protection is active.
         </p>
 
         {displayError && (

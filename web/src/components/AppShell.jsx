@@ -7,6 +7,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Home,
+  Award,
 } from 'lucide-react'
 import BrandLogo from './BrandLogo'
 import { useAuth } from '../context/AuthContext'
@@ -26,6 +27,7 @@ export default function AppShell({ children }) {
 
   const navItems = [
     { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, end: true },
+    { label: 'Hall of Fame', to: '/hall-of-fame', icon: Award, end: true },
     ...(isAdmin
       ? [{ label: 'Admin', to: '/admin', icon: ShieldCheck, end: false }]
       : []),
@@ -75,9 +77,11 @@ export default function AppShell({ children }) {
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+                  `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all ${
                     isActive
                       ? 'bg-[#3E2723] text-white shadow-xs'
+                      : item.to === '/hall-of-fame'
+                      ? 'bg-[#FAF7F5] border border-[#C59B6D]/60 text-[#3E2723] hover:bg-[#EFEBE9]'
                       : 'text-[#5D4037] hover:bg-[#FAF7F5] hover:text-[#3E2723]'
                   } ${collapsed ? 'justify-center px-2' : ''}`
                 }
@@ -128,18 +132,27 @@ export default function AppShell({ children }) {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Mobile Header */}
         <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#EFEBE9]">
-          <div className="w-full px-4 h-13 flex items-center justify-between gap-3">
+          <div className="w-full px-4 h-13 flex items-center justify-between gap-2">
             <Link to="/dashboard">
               <BrandLogo compact />
             </Link>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#EFEBE9] bg-[#FAF7F5] px-3 py-1 text-[11px] font-semibold text-[#5D4037] hover:text-[#3E2723] cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign Out</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/hall-of-fame"
+                className="inline-flex items-center gap-1 rounded-full border border-[#C59B6D] bg-[#FAF7F5] px-3 py-1 text-[11px] font-bold text-[#3E2723]"
+              >
+                <Award className="h-3.5 w-3.5 text-[#C59B6D]" />
+                <span>Hall of Fame</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#EFEBE9] bg-[#FAF7F5] px-3 py-1 text-[11px] font-semibold text-[#5D4037] hover:text-[#3E2723] cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -168,6 +181,19 @@ export default function AppShell({ children }) {
         >
           <LayoutDashboard className="h-5 w-5" />
           <span>Dashboard</span>
+        </NavLink>
+
+        <NavLink
+          to="/hall-of-fame"
+          end
+          className={({ isActive }) =>
+            `flex flex-col items-center gap-0.5 rounded-lg px-4 py-1 text-[11px] font-medium ${
+              isActive ? 'text-[#3E2723] font-semibold' : 'text-[#8D6E63]'
+            }`
+          }
+        >
+          <Award className="h-5 w-5" />
+          <span>Hall of Fame</span>
         </NavLink>
 
         {isAdmin && (

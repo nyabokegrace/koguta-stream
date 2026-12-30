@@ -144,7 +144,7 @@ export default function NotesPreviewModal({ unit, lesson, onClose, onDownload })
                   </div>
                 </div>
                 <span className="font-mono text-[10px] font-semibold text-[#5D4037] bg-[#FAF7F5] border border-[#EFEBE9] rounded-full px-2.5 py-1 shrink-0">
-                  {unit?.lecturer || 'Adv. Siwolo Koguta'}
+                  {unit?.lecturer || 'Adv. Peter O. Siwolo'}
                 </span>
               </div>
 

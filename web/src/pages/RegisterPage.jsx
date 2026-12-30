@@ -65,7 +65,7 @@ export default function RegisterPage() {
             <BrandLogo light />
           </Link>
           <p className="font-serif text-3xl font-semibold text-white leading-snug max-w-md">
-            ATP 100–108 video revision &amp; notes.
+            ATP 100–108 class recordings.
           </p>
         </div>
       </div>

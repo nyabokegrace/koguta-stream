@@ -8,6 +8,8 @@ import {
   Smartphone,
   ShieldCheck,
   Clock,
+  Award,
+  Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { UnitVisualBanner } from '../components/AcademyGraphics'
@@ -16,9 +18,9 @@ import api from '../lib/api'
 import { formatDuration } from '../lib/format'
 
 const STEPS = [
-  { num: '01', icon: BookOpen, title: 'Pick Units', caption: 'Choose any ATP 100–108 unit' },
-  { num: '02', icon: Smartphone, title: 'Pay via M-PESA', caption: 'Instant 180-day unlock' },
-  { num: '03', icon: PlayCircle, title: 'Stream & Revise', caption: 'HD classes + PDF notes' },
+  { num: '01', icon: BookOpen, title: 'Pick a Recording', caption: 'Browse ATP 100–108 by week' },
+  { num: '02', icon: Smartphone, title: 'Pay KES 100', caption: 'Instant M-PESA unlock' },
+  { num: '03', icon: PlayCircle, title: 'Stream & Revise', caption: 'HD class recordings on demand' },
 ]
 
 export default function LandingPage() {
@@ -38,10 +40,21 @@ export default function LandingPage() {
     <div className="min-h-screen bg-[#FAF7F5] text-[#2B1B17]">
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[#EFEBE9]">
-        <div className="w-full px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-4">
-          <Link to="/">
-            <BrandLogo subtitle />
-          </Link>
+        <div className="w-full px-5 sm:px-8 lg:px-12 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 sm:gap-6 min-w-0">
+            <Link to="/" className="shrink-0">
+              <BrandLogo subtitle />
+            </Link>
+            <nav className="flex items-center">
+              <Link
+                to="/hall-of-fame"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#C59B6D] bg-[#FAF7F5] px-3.5 sm:px-4 py-1.5 text-xs sm:text-sm font-bold text-[#3E2723] hover:bg-[#3E2723] hover:text-white hover:border-[#3E2723] transition-colors shadow-2xs"
+              >
+                <Award className="h-4 w-4 text-[#C59B6D] shrink-0" />
+                <span>Hall of Fame</span>
+              </Link>
+            </nav>
+          </div>
 
           <div className="flex items-center gap-2.5">
             {isAuthenticated ? (
@@ -98,7 +111,8 @@ export default function LandingPage() {
               </h1>
 
               <p className="text-base sm:text-lg text-[#5D4037] leading-relaxed max-w-md">
-                Recorded lectures and PDF notes by Adv. Siwolo Koguta. Unlock per unit via M-PESA.
+                Recorded lectures by Adv. Peter O. Siwolo. Unlock any recording for KES 100 via
+                M-PESA.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -163,7 +177,7 @@ export default function LandingPage() {
               <div className="relative rounded-3xl overflow-hidden bg-[#FAF7F5] border border-[#EFEBE9] shadow-xl">
                 <img
                   src="/images/hero-academy.jpg"
-                  alt="Koguta Academy — Legal Revision Platform"
+                  alt="Koguta Academy — KSL Tutelage Program"
                   className="w-full h-full object-cover aspect-[4/3]"
                 />
                 {/* Minimal Floating Pill */}
@@ -173,10 +187,10 @@ export default function LandingPage() {
                   </div>
                   <div className="min-w-0">
                     <p className="font-serif text-sm font-bold text-[#3E2723] leading-tight">
-                      From KES 3,000 / unit
+                      KES 100 / recording
                     </p>
                     <p className="text-[11px] text-[#8D6E63]">
-                      M-PESA STK push &bull; Zero subscriptions
+                      M-PESA STK push &bull; Pay only for what you watch
                     </p>
                   </div>
                 </div>
@@ -246,11 +260,6 @@ export default function LandingPage() {
               <UnitVisualBanner
                 code={unit.code}
                 compact
-                rightBadge={
-                  <span className="rounded-full bg-white/95 border border-[#EFEBE9] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#3E2723]">
-                    KES {Number(unit.price_kes).toLocaleString()}
-                  </span>
-                }
               />
 
               <div className="p-5 flex-1 flex flex-col justify-between gap-4">
@@ -266,19 +275,51 @@ export default function LandingPage() {
                 <div className="pt-3 border-t border-[#EFEBE9] flex items-center justify-between text-[11px] text-[#5D4037]">
                   <span className="inline-flex items-center gap-1 font-medium">
                     <Clock className="h-3.5 w-3.5 text-[#8D6E63]" />
-                    {unit.lesson_count} {unit.lesson_count === 1 ? 'class' : 'classes'}
+                    {unit.lesson_count}{' '}
+                    {unit.lesson_count === 1 ? 'recording' : 'recordings'}
                     {unit.total_duration_seconds > 0
                       ? ` • ${formatDuration(unit.total_duration_seconds)}`
                       : ''}
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#3E2723]">
-                    <FileText className="h-3.5 w-3.5 text-[#8D6E63]" />
-                    PDFs
                   </span>
                 </div>
               </div>
             </Link>
           ))}
+        </div>
+      </section>
+
+      {/* Hall of Fame Showcase Strip */}
+      <section className="w-full px-5 sm:px-8 lg:px-12 pb-16">
+        <div className="rounded-3xl bg-[#231714] text-white p-7 sm:p-10 bg-espresso-pattern border border-[#3E2723] shadow-md grid lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-7 space-y-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#C59B6D]">
+              <Award className="h-3.5 w-3.5" />
+              <span>Previous Cohort</span>
+            </span>
+            <h2 className="font-serif text-2xl sm:text-3xl font-bold text-white leading-snug">
+              Explore the Koguta Academy Hall of Fame
+            </h2>
+            <p className="text-xs sm:text-sm text-[#D7CCC8] leading-relaxed max-w-xl">
+              Meet our previous Kenya School of Law cohort — browse their portraits from the
+              Koguta Academy KSL Tutelage Program.
+            </p>
+            <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] font-mono text-[#D7CCC8]">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5 text-[#C59B6D]" />
+                <span>Previous Cohort Gallery</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5 flex lg:justify-end">
+            <Link
+              to="/hall-of-fame"
+              className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-xs sm:text-sm font-bold text-[#231714] hover:bg-[#FAF7F5] transition-colors shadow-sm"
+            >
+              <span>Visit Hall of Fame</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
         </div>
       </section>
 
