@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nyabokegrace/koguta-stream/api/internal/config"
 )
 
@@ -93,6 +94,81 @@ func TestExtractAndBuildYouTubeEmbedURL(t *testing.T) {
 	for _, in := range invalid {
 		if _, _, ok := BuildYouTubeEmbedURL(in); ok {
 			t.Fatalf("expected %q to be invalid", in)
+		}
+	}
+}
+
+func TestNormalizeMpesaReferenceAndDuplicateDetection(t *testing.T) {
+	if ref, err := NormalizeMpesaReference("   "); err != nil || ref != nil {
+		t.Fatalf("expected blank input to return (nil, nil), got (%v, %v)", ref, err)
+	}
+
+	ref, err := NormalizeMpesaReference("  sj48abc123 \n")
+	if err != nil || ref == nil || *ref != "SJ48ABC123" {
+		t.Fatalf("expected normalized SJ48ABC123, got (%v, %v)", ref, err)
+	}
+
+	if _, err := NormalizeMpesaReference("AB"); err == nil {
+		t.Fatal("expected short mpesa reference to fail validation")
+	}
+
+	dupErr := &pgconn.PgError{
+		Code:           "23505",
+		ConstraintName: "uq_payment_transactions_mpesa_reference",
+	}
+	if !isDuplicateMpesaReferenceErr(dupErr) {
+		t.Fatal("expected duplicate mpesa_reference pg error to be detected")
+	}
+
+	otherErr := &pgconn.PgError{
+		Code:           "23505",
+		ConstraintName: "users_email_key",
+	}
+	if isDuplicateMpesaReferenceErr(otherErr) {
+		t.Fatal("expected non-mpesa unique constraint error not to match")
+	}
+}
+
+func TestNormalizeKenyanMpesaPhone(t *testing.T) {
+	validCases := []struct {
+		input string
+		want  string
+	}{
+		{"0712345678", "+254712345678"},
+		{"0112345678", "+254112345678"},
+		{"254712345678", "+254712345678"},
+		{"254112345678", "+254112345678"},
+		{"+254712345678", "+254712345678"},
+		{"+254 712-345-678", "+254712345678"},
+		{" (0712) 345 678 ", "+254712345678"},
+		{"712345678", "+254712345678"},
+		{"112345678", "+254112345678"},
+	}
+
+	for _, tc := range validCases {
+		got, err := NormalizeKenyanMpesaPhone(tc.input)
+		if err != nil {
+			t.Fatalf("input %q: unexpected error: %v", tc.input, err)
+		}
+		if got != tc.want {
+			t.Fatalf("input %q: expected %q, got %q", tc.input, tc.want, got)
+		}
+	}
+
+	invalidCases := []string{
+		"",
+		"   ",
+		"07123456",
+		"07123456789",
+		"0212345678",
+		"+255712345678",
+		"071234abcd",
+		"+1234567890",
+	}
+
+	for _, in := range invalidCases {
+		if got, err := NormalizeKenyanMpesaPhone(in); err == nil {
+			t.Fatalf("input %q: expected error, got %q", in, got)
 		}
 	}
 }

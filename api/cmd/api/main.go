@@ -48,6 +48,7 @@ func main() {
 	unitsHandler := handlers.NewUnitsHandler(db, cfg)
 	adminHandler := handlers.NewAdminHandler(db, cfg)
 	paymentsHandler := handlers.NewPaymentsHandler(db, cfg)
+	hallOfFameHandler := handlers.NewHallOfFameHandler(db, cfg)
 
 	// Health check
 	r.GET("/api/health", func(c *gin.Context) {
@@ -60,8 +61,9 @@ func main() {
 
 	api := r.Group("/api")
 	{
-		// Public catalog for landing page
+		// Public catalog for landing page & Hall of Fame
 		api.GET("/public/units", unitsHandler.ListPublicUnits)
+		api.GET("/public/hall-of-fame", hallOfFameHandler.ListPublicEntries)
 
 		// Auth endpoints
 		auth := api.Group("/auth")
@@ -85,15 +87,22 @@ func main() {
 			// Units catalog & student enrollment dashboard
 			protected.GET("/units", unitsHandler.ListUnits)
 
-			// Unit lessons & playback (requires active enrollment expires_at > NOW())
-			protected.GET("/units/:unitId/lessons", middleware.UnitAccessRequired(db), unitsHandler.ListUnitLessons)
+			// Unit syllabus (shows Week grouping + per-recording lock status; never exposes video URLs)
+			protected.GET("/units/:unitId/lessons", unitsHandler.ListUnitLessons)
+			// Lesson playback & progress (requires active lesson_enrollment OR parent unit enrollment)
 			protected.GET("/lessons/:lessonId/play", middleware.UnitAccessRequired(db), unitsHandler.PlayLesson)
 			protected.POST("/lessons/:lessonId/progress", middleware.UnitAccessRequired(db), unitsHandler.UpdateLessonProgress)
 
-			// Paystack KES / M-PESA payments
+			// Paystack KES / M-PESA payments, STK push & manual M-PESA reference claims
 			protected.POST("/payments/initialize", paymentsHandler.InitializePayment)
+			protected.POST("/payments/stk-push", paymentsHandler.InitiateSTKPush)
+			protected.POST("/payments/mpesa-claim", paymentsHandler.ClaimMpesaReference)
 			protected.POST("/payments/verify/:reference", paymentsHandler.VerifyPayment)
 			protected.GET("/payments/verify/:reference", paymentsHandler.VerifyPayment)
+
+			// Student free-access requests
+			protected.POST("/access-requests", adminHandler.CreateFreeAccessRequest)
+			protected.GET("/access-requests/mine", adminHandler.ListMyFreeAccessRequests)
 
 			// Admin Portal endpoints
 			admin := protected.Group("/admin")
@@ -113,6 +122,14 @@ func main() {
 				admin.POST("/enrollments/grant", adminHandler.GrantEnrollment)
 				admin.POST("/enrollments/revoke", adminHandler.RevokeEnrollment)
 				admin.DELETE("/enrollments/:enrollmentId", adminHandler.DeleteEnrollment)
+
+				admin.GET("/access-requests", adminHandler.ListFreeAccessRequests)
+				admin.POST("/access-requests/:id/approve", adminHandler.ApproveFreeAccessRequest)
+				admin.POST("/access-requests/:id/reject", adminHandler.RejectFreeAccessRequest)
+
+				admin.GET("/hall-of-fame", hallOfFameHandler.ListAdminEntries)
+				admin.POST("/hall-of-fame", hallOfFameHandler.CreateEntry)
+				admin.DELETE("/hall-of-fame/:id", hallOfFameHandler.DeleteEntry)
 			}
 		}
 	}
