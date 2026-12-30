@@ -61,7 +61,8 @@ func (h *UnitsHandler) ListPublicUnits(c *gin.Context) {
 }
 
 // ListUnits returns all active KSL ATP units enriched with the student's enrollment,
-// lesson completion counts, and their most recently watched lecture for "Continue Watching".
+// week-ordered lessons (with per-recording lock status), completion counts, and
+// their most recently watched lecture for "Continue Watching".
 func (h *UnitsHandler) ListUnits(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 
@@ -73,7 +74,9 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 			COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'ready') AS lesson_count,
 			COALESCE(SUM(l.duration_seconds) FILTER (WHERE l.status = 'ready'), 0) AS total_duration_seconds,
 			COUNT(DISTINCT lp.lesson_id) FILTER (WHERE lp.completed = TRUE AND l.status = 'ready') AS completed_lessons,
-			CASE WHEN e.id IS NOT NULL AND e.expires_at > NOW() THEN TRUE ELSE FALSE END AS is_enrolled,
+			CASE WHEN e.id IS NOT NULL AND e.expires_at > NOW() AND (e.source = 'unit' OR e.includes_recordings = TRUE) THEN TRUE ELSE FALSE END AS is_enrolled,
+			COALESCE(e.source, ''),
+			COALESCE(e.includes_recordings, FALSE),
 			e.expires_at,
 			COALESCE(e.access_source, '')
 		FROM units u
@@ -81,7 +84,7 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 		LEFT JOIN enrollments e ON e.unit_id = u.id AND e.user_id = $1 AND e.expires_at > NOW()
 		LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.user_id = $1
 		WHERE u.is_active = TRUE
-		GROUP BY u.id, e.id, e.expires_at, e.access_source
+		GROUP BY u.id, e.id, e.source, e.includes_recordings, e.expires_at, e.access_source
 		ORDER BY u.sort_order ASC, u.code ASC
 	`, user.ID)
 	if err != nil {
@@ -91,6 +94,7 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 	defer rows.Close()
 
 	units := make([]models.UnitWithEnrollment, 0)
+	unitIndexByID := make(map[uuid.UUID]int)
 	for rows.Next() {
 		var u models.UnitWithEnrollment
 		if err := rows.Scan(
@@ -98,18 +102,70 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 			&u.AccessDurationDays, &u.IsActive, &u.SortOrder,
 			&u.CreatedAt, &u.UpdatedAt,
 			&u.LessonCount, &u.TotalDurationSeconds, &u.CompletedLessons,
-			&u.IsEnrolled, &u.ExpiresAt, &u.AccessSource,
+			&u.IsEnrolled, &u.Source, &u.IncludesRecordings, &u.ExpiresAt, &u.AccessSource,
 		); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read units"})
 			return
 		}
 		if user.Role == "admin" {
 			u.IsEnrolled = true
+			u.IncludesRecordings = true
 		}
+		u.Lessons = make([]models.Lesson, 0)
+		unitIndexByID[u.ID] = len(units)
 		units = append(units, u)
 	}
 
-	// Fetch the student's most recently watched lesson from an enrolled unit
+	// Attach week-ordered lessons (without video URLs) and per-recording unlock status to each unit
+	lessonRows, err := h.db.Query(c.Request.Context(), `
+		SELECT
+			l.id, l.unit_id, l.title, l.topic, l.description,
+			l.week_number, l.price_kes,
+			l.video_provider, l.status, l.notes_pdf_url, l.duration_seconds, l.sort_order,
+			COALESCE(lp.completed, FALSE), lp.last_watched_at,
+			CASE
+				WHEN $2 = 'admin'
+					OR (e.id IS NOT NULL AND (e.source = 'unit' OR e.includes_recordings = TRUE))
+					OR le.id IS NOT NULL
+				THEN TRUE
+				ELSE FALSE
+			END AS is_unlocked,
+			l.created_at, l.updated_at
+		FROM lessons l
+		JOIN units u ON u.id = l.unit_id
+		LEFT JOIN enrollments e
+			ON e.unit_id = l.unit_id AND e.user_id = $1 AND e.expires_at > NOW()
+		LEFT JOIN lesson_enrollments le
+			ON le.lesson_id = l.id AND le.user_id = $1 AND (le.expires_at IS NULL OR le.expires_at > NOW())
+		LEFT JOIN lesson_progress lp
+			ON lp.lesson_id = l.id AND lp.user_id = $1
+		WHERE u.is_active = TRUE
+		  AND ($2 = 'admin' OR l.status = 'ready')
+		ORDER BY l.week_number ASC, l.sort_order ASC, l.created_at ASC
+	`, user.ID, user.Role)
+	if err == nil {
+		defer lessonRows.Close()
+		for lessonRows.Next() {
+			var l models.Lesson
+			if scanErr := lessonRows.Scan(
+				&l.ID, &l.UnitID, &l.Title, &l.Topic, &l.Description,
+				&l.WeekNumber, &l.PriceKES,
+				&l.VideoProvider, &l.Status, &l.NotesPDFURL, &l.DurationSeconds, &l.SortOrder,
+				&l.Completed, &l.LastWatchedAt, &l.IsUnlocked,
+				&l.CreatedAt, &l.UpdatedAt,
+			); scanErr != nil {
+				continue
+			}
+			if idx, ok := unitIndexByID[l.UnitID]; ok {
+				units[idx].Lessons = append(units[idx].Lessons, l)
+				if l.IsUnlocked {
+					units[idx].UnlockedLessons++
+				}
+			}
+		}
+	}
+
+	// Fetch the student's most recently watched lesson from an unlocked unit or recording
 	var continueWatching *models.ContinueWatching
 	var cw models.ContinueWatching
 	err = h.db.QueryRow(c.Request.Context(), `
@@ -118,10 +174,17 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 		FROM lesson_progress lp
 		JOIN lessons l ON l.id = lp.lesson_id
 		JOIN units u ON u.id = l.unit_id
-		LEFT JOIN enrollments e ON e.unit_id = u.id AND e.user_id = $1 AND e.expires_at > NOW()
+		LEFT JOIN enrollments e
+			ON e.unit_id = u.id AND e.user_id = $1 AND e.expires_at > NOW()
+		LEFT JOIN lesson_enrollments le
+			ON le.lesson_id = l.id AND le.user_id = $1 AND (le.expires_at IS NULL OR le.expires_at > NOW())
 		WHERE lp.user_id = $1
 		  AND l.status = 'ready'
-		  AND ($2 = 'admin' OR e.id IS NOT NULL)
+		  AND (
+			$2 = 'admin'
+			OR (e.id IS NOT NULL AND (e.source = 'unit' OR e.includes_recordings = TRUE))
+			OR le.id IS NOT NULL
+		  )
 		ORDER BY lp.last_watched_at DESC
 		LIMIT 1
 	`, user.ID, user.Role).Scan(
@@ -144,7 +207,8 @@ func (h *UnitsHandler) ListUnits(c *gin.Context) {
 	})
 }
 
-// ListUnitLessons returns the unit details and ordered lesson playlist with student progress.
+// ListUnitLessons returns the unit details and week-ordered lesson playlist with student progress
+// and per-recording unlock status (never exposing video URLs).
 func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	unitID, err := uuid.Parse(c.Param("unitId"))
@@ -159,6 +223,9 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 			u.id, u.code, u.title, u.description, u.price_kes,
 			u.access_duration_days, u.is_active, u.sort_order,
 			u.created_at, u.updated_at,
+			CASE WHEN e.id IS NOT NULL AND e.expires_at > NOW() AND (e.source = 'unit' OR e.includes_recordings = TRUE) THEN TRUE ELSE FALSE END AS is_enrolled,
+			COALESCE(e.source, ''),
+			COALESCE(e.includes_recordings, FALSE),
 			e.expires_at, COALESCE(e.access_source, '')
 		FROM units u
 		LEFT JOIN enrollments e ON e.unit_id = u.id AND e.user_id = $1 AND e.expires_at > NOW()
@@ -166,7 +233,8 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 	`, user.ID, unitID).Scan(
 		&unit.ID, &unit.Code, &unit.Title, &unit.Description, &unit.PriceKES,
 		&unit.AccessDurationDays, &unit.IsActive, &unit.SortOrder,
-		&unit.CreatedAt, &unit.UpdatedAt, &unit.ExpiresAt, &unit.AccessSource,
+		&unit.CreatedAt, &unit.UpdatedAt,
+		&unit.IsEnrolled, &unit.Source, &unit.IncludesRecordings, &unit.ExpiresAt, &unit.AccessSource,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -176,21 +244,28 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load unit"})
 		return
 	}
-	unit.IsEnrolled = true
+	if user.Role == "admin" {
+		unit.IsEnrolled = true
+		unit.IncludesRecordings = true
+	}
 
 	rows, err := h.db.Query(c.Request.Context(), `
 		SELECT
-			l.id, l.unit_id, l.title, l.description,
+			l.id, l.unit_id, l.title, l.topic, l.description,
+			l.week_number, l.price_kes,
 			l.video_provider,
 			l.status, l.notes_pdf_url, l.duration_seconds, l.sort_order,
 			COALESCE(lp.completed, FALSE), lp.last_watched_at,
+			CASE WHEN $3 = 'admin' OR $4 = TRUE OR le.id IS NOT NULL THEN TRUE ELSE FALSE END AS is_unlocked,
 			l.created_at, l.updated_at
 		FROM lessons l
 		LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.user_id = $1
+		LEFT JOIN lesson_enrollments le
+			ON le.lesson_id = l.id AND le.user_id = $1 AND (le.expires_at IS NULL OR le.expires_at > NOW())
 		WHERE l.unit_id = $2
 		  AND ($3 = 'admin' OR l.status = 'ready')
-		ORDER BY l.sort_order ASC, l.created_at ASC
-	`, user.ID, unitID, user.Role)
+		ORDER BY l.week_number ASC, l.sort_order ASC, l.created_at ASC
+	`, user.ID, unitID, user.Role, unit.IsEnrolled)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load lessons"})
 		return
@@ -199,13 +274,16 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 
 	lessons := make([]models.Lesson, 0)
 	completedCount := 0
+	unlockedCount := 0
 	for rows.Next() {
 		var l models.Lesson
 		if err := rows.Scan(
-			&l.ID, &l.UnitID, &l.Title, &l.Description,
+			&l.ID, &l.UnitID, &l.Title, &l.Topic, &l.Description,
+			&l.WeekNumber, &l.PriceKES,
 			&l.VideoProvider,
 			&l.Status, &l.NotesPDFURL, &l.DurationSeconds, &l.SortOrder,
-			&l.Completed, &l.LastWatchedAt, &l.CreatedAt, &l.UpdatedAt,
+			&l.Completed, &l.LastWatchedAt, &l.IsUnlocked,
+			&l.CreatedAt, &l.UpdatedAt,
 		); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to parse lessons"})
 			return
@@ -213,11 +291,15 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 		if l.Completed {
 			completedCount++
 		}
+		if l.IsUnlocked {
+			unlockedCount++
+		}
 		lessons = append(lessons, l)
 	}
 
 	unit.LessonCount = len(lessons)
 	unit.CompletedLessons = completedCount
+	unit.UnlockedLessons = unlockedCount
 
 	c.JSON(http.StatusOK, gin.H{
 		"unit":    unit,
@@ -226,7 +308,9 @@ func (h *UnitsHandler) ListUnitLessons(c *gin.Context) {
 }
 
 // PlayLesson returns the lesson playback metadata (including the YouTube Unlisted
-// privacy-enhanced embed URL) and updates the student's last_watched_at timestamp.
+// privacy-enhanced embed URL) if the student has EITHER an active lesson_enrollments row
+// for this lesson_id OR an active enrollments row for the parent unit_id covering recordings
+// (source = 'unit' OR includes_recordings = TRUE). Returns 403 otherwise.
 func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 	user := middleware.GetCurrentUser(c)
 	lessonID, err := uuid.Parse(c.Param("lessonId"))
@@ -238,7 +322,8 @@ func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 	var lesson models.Lesson
 	err = h.db.QueryRow(c.Request.Context(), `
 		SELECT
-			l.id, l.unit_id, l.title, l.description,
+			l.id, l.unit_id, l.title, l.topic, l.description,
+			l.week_number, l.price_kes,
 			l.video_provider, l.video_url, l.embed_url,
 			l.status, l.notes_pdf_url, l.duration_seconds, l.sort_order,
 			COALESCE(lp.completed, FALSE), lp.last_watched_at,
@@ -247,7 +332,8 @@ func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 		LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.user_id = $1
 		WHERE l.id = $2
 	`, user.ID, lessonID).Scan(
-		&lesson.ID, &lesson.UnitID, &lesson.Title, &lesson.Description,
+		&lesson.ID, &lesson.UnitID, &lesson.Title, &lesson.Topic, &lesson.Description,
+		&lesson.WeekNumber, &lesson.PriceKES,
 		&lesson.VideoProvider, &lesson.VideoURL, &lesson.EmbedURL,
 		&lesson.Status, &lesson.NotesPDFURL, &lesson.DurationSeconds, &lesson.SortOrder,
 		&lesson.Completed, &lesson.LastWatchedAt, &lesson.CreatedAt, &lesson.UpdatedAt,
@@ -260,6 +346,40 @@ func (h *UnitsHandler) PlayLesson(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load lesson"})
 		return
 	}
+
+	if user.Role != "admin" {
+		var hasAccess bool
+		err = h.db.QueryRow(c.Request.Context(), `
+			SELECT (
+				EXISTS (
+					SELECT 1 FROM lesson_enrollments
+					WHERE user_id = $1 AND lesson_id = $2
+					  AND (expires_at IS NULL OR expires_at > NOW())
+				)
+				OR EXISTS (
+					SELECT 1 FROM enrollments
+					WHERE user_id = $1 AND unit_id = $3
+					  AND expires_at > NOW()
+					  AND (source = 'unit' OR includes_recordings = TRUE)
+				)
+			)
+		`, user.ID, lesson.ID, lesson.UnitID).Scan(&hasAccess)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify recording access"})
+			return
+		}
+		if !hasAccess {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":     "Unlock this recording via M-PESA to watch.",
+				"code":      "ENROLLMENT_REQUIRED",
+				"lesson_id": lesson.ID,
+				"unit_id":   lesson.UnitID,
+				"price_kes": lesson.PriceKES,
+			})
+			return
+		}
+	}
+	lesson.IsUnlocked = true
 
 	if lesson.Status != "ready" && user.Role != "admin" {
 		c.JSON(http.StatusConflict, gin.H{"error": "This lecture is still being processed. Please check back shortly."})

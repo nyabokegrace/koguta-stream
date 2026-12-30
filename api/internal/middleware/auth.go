@@ -108,7 +108,8 @@ func AdminRequired() gin.HandlerFunc {
 }
 
 // UnitAccessRequired ensures the student has a valid, non-expired enrollment (expires_at > NOW())
-// for the requested unit (via :unitId param or resolved from :lessonId param). Admins bypass.
+// for the requested unit (via :unitId param) OR for the specific recording/parent unit
+// (via :lessonId param, checking lesson_enrollments OR enrollments). Admins bypass.
 func UnitAccessRequired(db *pgxpool.Pool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := GetCurrentUser(c)
@@ -118,6 +119,9 @@ func UnitAccessRequired(db *pgxpool.Pool) gin.HandlerFunc {
 		}
 
 		var unitID uuid.UUID
+		var lessonID uuid.UUID
+		var lessonPriceKES int
+
 		if unitIDParam := c.Param("unitId"); unitIDParam != "" {
 			parsed, err := uuid.Parse(unitIDParam)
 			if err != nil {
@@ -126,14 +130,15 @@ func UnitAccessRequired(db *pgxpool.Pool) gin.HandlerFunc {
 			}
 			unitID = parsed
 		} else if lessonIDParam := c.Param("lessonId"); lessonIDParam != "" {
-			lessonID, err := uuid.Parse(lessonIDParam)
+			parsedLessonID, err := uuid.Parse(lessonIDParam)
 			if err != nil {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid lesson ID"})
 				return
 			}
+			lessonID = parsedLessonID
 			err = db.QueryRow(c.Request.Context(), `
-				SELECT unit_id FROM lessons WHERE id = $1
-			`, lessonID).Scan(&unitID)
+				SELECT unit_id, price_kes FROM lessons WHERE id = $1
+			`, lessonID).Scan(&unitID, &lessonPriceKES)
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Lesson not found"})
@@ -149,8 +154,43 @@ func UnitAccessRequired(db *pgxpool.Pool) gin.HandlerFunc {
 
 		c.Set("resolvedUnitID", unitID)
 
-		// Administrators can inspect and play all units
+		// Administrators can inspect and play all units and lessons
 		if user.Role == "admin" {
+			c.Next()
+			return
+		}
+
+		if lessonID != uuid.Nil {
+			var hasAccess bool
+			err := db.QueryRow(c.Request.Context(), `
+				SELECT (
+					EXISTS (
+						SELECT 1 FROM lesson_enrollments
+						WHERE user_id = $1 AND lesson_id = $2
+						  AND (expires_at IS NULL OR expires_at > NOW())
+					)
+					OR EXISTS (
+						SELECT 1 FROM enrollments
+						WHERE user_id = $1 AND unit_id = $3
+						  AND expires_at > NOW()
+						  AND (source = 'unit' OR includes_recordings = TRUE)
+					)
+				)
+			`, user.ID, lessonID, unitID).Scan(&hasAccess)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify recording access"})
+				return
+			}
+			if !hasAccess {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+					"error":     "You do not have active access to this recording. Please unlock it via M-PESA.",
+					"code":      "ENROLLMENT_REQUIRED",
+					"unit_id":   unitID,
+					"lesson_id": lessonID,
+					"price_kes": lessonPriceKES,
+				})
+				return
+			}
 			c.Next()
 			return
 		}
