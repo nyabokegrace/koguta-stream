@@ -2,7 +2,11 @@
 // All requests use `credentials: 'include'` so the browser sends and receives
 // the HttpOnly JWT session cookie (`koguta_session`) for single-session auth.
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  ''
+).replace(/\/+$/, '')
 
 let sessionConflictHandler = null
 
@@ -120,6 +124,58 @@ const api = {
     request('DELETE', path, { params: config.params, headers: config.headers }),
 }
 
+// --- Payment Helpers (Paystack STK Push, Hosted Checkout, M-PESA Claims & Verify) ---
+
+export function normalizeKenyanMpesaPhone(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[\s\-().]/g, '')
+  if (!cleaned) return null
+
+  let local = cleaned
+  if (cleaned.startsWith('+254')) {
+    local = cleaned.slice(4)
+  } else if (cleaned.startsWith('254')) {
+    local = cleaned.slice(3)
+  } else if (cleaned.startsWith('0')) {
+    local = cleaned.slice(1)
+  }
+
+  if (!/^[17]\d{8}$/.test(local)) {
+    return null
+  }
+  return `+254${local}`
+}
+
+export async function initiateMpesaStkPush({ phone, unitId, lessonId }) {
+  const payload = {
+    phone,
+    ...(lessonId ? { lesson_id: lessonId } : { unit_id: unitId }),
+  }
+  const res = await api.post('/api/payments/stk-push', payload)
+  return res.data
+}
+
+export async function verifyPaymentReference(reference) {
+  const res = await api.get(`/api/payments/verify/${encodeURIComponent(reference)}`)
+  return res.data
+}
+
+export async function claimMpesaReference({ mpesaReference, unitId, lessonId }) {
+  const payload = {
+    mpesa_reference: mpesaReference,
+    ...(lessonId ? { lesson_id: lessonId } : { unit_id: unitId }),
+  }
+  const res = await api.post('/api/payments/mpesa-claim', payload)
+  return res.data
+}
+
+export async function initializePaystackCheckout({ unitId, lessonId }) {
+  const payload = lessonId ? { lesson_id: lessonId } : { unit_id: unitId }
+  const res = await api.post('/api/payments/initialize', payload)
+  return res.data
+}
+
 export default api
 
 // --- Revision Notes PDF Helpers (used by NotesPreviewModal) ---
@@ -161,7 +217,7 @@ export function getRevisionNotesFilename(unit, lesson) {
 export function buildRevisionNotesPdfBlob(unit, lesson) {
   const unitLabel = unit ? `${unit.code}: ${unit.title}` : 'KSL ATP Revision Notes'
   const lectureTitle = lesson?.title || 'Class Revision Summary'
-  const lecturer = unit?.lecturer || 'Adv. Siwolo Koguta'
+  const lecturer = unit?.lecturer || 'Adv. Peter O. Siwolo'
 
   const lines = [
     'KOGUTA ACADEMY - KENYA SCHOOL OF LAW (ATP)',
