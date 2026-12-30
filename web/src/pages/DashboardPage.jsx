@@ -8,14 +8,20 @@ import {
   BookOpenCheck,
   CalendarClock,
   Clock,
-  FileText,
   X,
   Loader2,
   CheckCircle2,
   AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  CalendarDays,
+  PlayCircle,
+  HeartHandshake,
+  Inbox,
 } from 'lucide-react'
 import AppShell from '../components/AppShell'
 import MpesaCheckoutModal from '../components/MpesaCheckoutModal'
+import RequestFreeAccessModal from '../components/RequestFreeAccessModal'
 import { ProgressRing, UnitVisualBanner } from '../components/AcademyGraphics'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -35,6 +41,147 @@ function formatShortDate(isoDate) {
   }
 }
 
+function UnitWeeksList({ unit, onUnlockLesson }) {
+  const lessons = unit.lessons || []
+
+  const weeks = useMemo(() => {
+    const map = new Map()
+    for (const lesson of lessons) {
+      const wk = Number(lesson.week_number) || 1
+      if (!map.has(wk)) map.set(wk, [])
+      map.get(wk).push(lesson)
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0])
+  }, [lessons])
+
+  // Expand Week 1 by default (and Week 2 if <= 2 weeks total); every week header is collapsible
+  const [openWeeks, setOpenWeeks] = useState(() => {
+    const initial = {}
+    weeks.forEach(([wk], idx) => {
+      if (idx === 0) initial[wk] = true
+    })
+    return initial
+  })
+
+  if (weeks.length === 0) {
+    return (
+      <p className="text-[11px] text-[#8D6E63] italic">
+        No recordings published yet.
+      </p>
+    )
+  }
+
+  const toggleWeek = (wk) => {
+    setOpenWeeks((prev) => ({ ...prev, [wk]: !prev[wk] }))
+  }
+
+  return (
+    <div className="space-y-2">
+      {weeks.map(([wk, weekLessons]) => {
+        const isOpen = Boolean(openWeeks[wk])
+        const unlockedInWeek = weekLessons.filter(
+          (l) => l.is_unlocked || unit.is_enrolled
+        ).length
+
+        return (
+          <div
+            key={wk}
+            className="rounded-xl border border-[#EFEBE9] bg-[#FAF7F5]/60 overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => toggleWeek(wk)}
+              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#EFEBE9]/60 transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                {isOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-[#3E2723] shrink-0" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-[#8D6E63] shrink-0" />
+                )}
+                <CalendarDays className="h-3 w-3 text-[#C59B6D] shrink-0" />
+                <span className="font-serif text-xs font-bold text-[#3E2723]">
+                  Week {wk}
+                </span>
+              </span>
+              <span className="font-mono text-[10px] text-[#8D6E63] shrink-0">
+                {unlockedInWeek}/{weekLessons.length}
+              </span>
+            </button>
+
+            {isOpen && (
+              <div className="divide-y divide-[#EFEBE9] bg-white">
+                {weekLessons.map((lesson) => {
+                  const unlocked = Boolean(lesson.is_unlocked || unit.is_enrolled)
+                  const priceKes = Number(lesson.price_kes ?? 100)
+
+                  if (unlocked) {
+                    return (
+                      <Link
+                        key={lesson.id}
+                        to={`/units/${unit.id}?lesson=${lesson.id}`}
+                        className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#FAF7F5] transition-colors"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          {lesson.completed ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#3E2723] shrink-0 mt-0.5" />
+                          ) : (
+                            <PlayCircle className="h-3.5 w-3.5 text-[#C59B6D] shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <span className="block text-xs font-medium text-[#3E2723] truncate">
+                              {lesson.title}
+                            </span>
+                            {lesson.topic && (
+                              <span className="block text-[10px] text-[#8D6E63] truncate">
+                                {lesson.topic}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[10px] text-[#8D6E63] shrink-0">
+                          {formatDuration(lesson.duration_seconds)}
+                        </span>
+                      </Link>
+                    )
+                  }
+
+                  return (
+                    <button
+                      key={lesson.id}
+                      type="button"
+                      onClick={() => onUnlockLesson(unit, lesson)}
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#FAF7F5] transition-colors text-left cursor-pointer"
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Lock className="h-3.5 w-3.5 text-[#8D6E63] shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-medium text-[#5D4037] truncate">
+                            {lesson.title}
+                          </span>
+                          {lesson.topic && (
+                            <span className="block text-[10px] text-[#8D6E63] truncate">
+                              {lesson.topic}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#3E2723] px-2 py-0.5 font-mono text-[10px] font-semibold text-white shrink-0">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>KES {priceKes.toLocaleString()}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function DashboardPage() {
   const { user } = useAuth()
   const { toast } = useToast()
@@ -45,8 +192,9 @@ export default function DashboardPage() {
 
   const [filter, setFilter] = useState('all') // 'all' | 'enrolled' | 'locked'
   const [search, setSearch] = useState('')
-  const [checkoutUnit, setCheckoutUnit] = useState(null)
-  const [verifyBanner, setVerifyBanner] = useState(null) // { state: 'verifying' | 'success' | 'error', message, unitId }
+  const [checkoutTarget, setCheckoutTarget] = useState(null) // { unit, lesson?: lesson }
+  const [freeAccessTarget, setFreeAccessTarget] = useState(null) // { unit?: unit, lesson?: lesson } | null
+  const [verifyBanner, setVerifyBanner] = useState(null) // { state: 'verifying' | 'success' | 'error', message, unitId, lessonId }
 
   // Verify Paystack redirect callback (?payment=verify&reference=KGT-...)
   useEffect(() => {
@@ -63,6 +211,7 @@ export default function DashboardPage() {
       state: 'verifying',
       message: `Confirming Paystack payment (${reference})…`,
       unitId: null,
+      lessonId: null,
     })
 
     ;(async () => {
@@ -77,14 +226,16 @@ export default function DashboardPage() {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ['units'] }),
             queryClient.invalidateQueries({ queryKey: ['unit-lessons'] }),
+            queryClient.invalidateQueries({ queryKey: ['lesson-play'] }),
             queryClient.invalidateQueries({ queryKey: ['admin-units'] }),
             queryClient.invalidateQueries({ queryKey: ['admin-enrollments'] }),
           ])
-          const msg = result.message || 'Payment verified and unit unlocked!'
+          const msg = result.message || 'Payment verified and unlocked!'
           setVerifyBanner({
             state: 'success',
             message: msg,
             unitId: result.unit_id || null,
+            lessonId: result.lesson_id || null,
           })
           toast({
             title: 'Payment confirmed',
@@ -94,7 +245,12 @@ export default function DashboardPage() {
         } else {
           const msg =
             result.message || `Payment status: ${result.status || 'pending'}.`
-          setVerifyBanner({ state: 'error', message: msg, unitId: null })
+          setVerifyBanner({
+            state: 'error',
+            message: msg,
+            unitId: null,
+            lessonId: null,
+          })
           toast({ title: 'Payment pending', description: msg, variant: 'info' })
         }
       } catch (err) {
@@ -103,7 +259,12 @@ export default function DashboardPage() {
           err.response?.data?.error ||
           err.message ||
           'Could not verify Paystack payment.'
-        setVerifyBanner({ state: 'error', message: msg, unitId: null })
+        setVerifyBanner({
+          state: 'error',
+          message: msg,
+          unitId: null,
+          lessonId: null,
+        })
         toast({
           title: 'Payment verification failed',
           description: msg,
@@ -145,23 +306,35 @@ export default function DashboardPage() {
     },
   })
 
+  const { data: myAccessRequests = [] } = useQuery({
+    queryKey: ['my-access-requests', user?.id],
+    queryFn: async () => {
+      const res = await api.get('/api/access-requests/mine')
+      return res.data.requests || []
+    },
+  })
+
   const units = data?.units || []
   const continueWatching = data?.continue_watching || null
   const examSeries = data?.exam_series || { label: 'Nov 2026 Bar Exams' }
 
-  const totalEnrolled = useMemo(
-    () => units.filter((u) => u.is_enrolled).length,
+  const hasUnitAccess = (u) => Boolean(u.is_enrolled || (u.unlocked_lessons || 0) > 0)
+
+  const totalUnlockedUnits = useMemo(
+    () => units.filter(hasUnitAccess).length,
     [units]
   )
-  const totalLocked = units.length - totalEnrolled
+  const totalLocked = units.length - totalUnlockedUnits
 
-  const { completedLessonsTotal, enrolledLessonsTotal, overallPct } = useMemo(() => {
-    const enrolled = units.filter((u) => u.is_enrolled)
-    const comp = enrolled.reduce((s, u) => s + (u.completed_lessons || 0), 0)
-    const tot = enrolled.reduce((s, u) => s + (u.lesson_count || 0), 0)
+  const { completedLessonsTotal, unlockedLessonsTotal, overallPct } = useMemo(() => {
+    const comp = units.reduce((s, u) => s + (u.completed_lessons || 0), 0)
+    const tot = units.reduce(
+      (s, u) => s + (u.is_enrolled ? u.lesson_count || 0 : u.unlocked_lessons || 0),
+      0
+    )
     return {
       completedLessonsTotal: comp,
-      enrolledLessonsTotal: tot,
+      unlockedLessonsTotal: tot,
       overallPct: tot ? Math.round((comp / tot) * 100) : 0,
     }
   }, [units])
@@ -169,25 +342,31 @@ export default function DashboardPage() {
   const filteredUnits = useMemo(() => {
     const q = search.trim().toLowerCase()
     return units.filter((u) => {
+      const matchesLesson = (u.lessons || []).some(
+        (l) =>
+          (l.title || '').toLowerCase().includes(q) ||
+          (l.topic || '').toLowerCase().includes(q)
+      )
       const matches =
         !q ||
         u.code.toLowerCase().includes(q) ||
         u.title.toLowerCase().includes(q) ||
         (u.tagline || '').toLowerCase().includes(q) ||
-        (u.description || '').toLowerCase().includes(q)
+        (u.description || '').toLowerCase().includes(q) ||
+        matchesLesson
       if (!matches) return false
-      if (filter === 'enrolled') return u.is_enrolled
-      if (filter === 'locked') return !u.is_enrolled
+      if (filter === 'enrolled') return hasUnitAccess(u)
+      if (filter === 'locked') return !hasUnitAccess(u)
       return true
     })
   }, [units, search, filter])
 
-  const enrolledUnits = useMemo(
-    () => filteredUnits.filter((u) => u.is_enrolled),
+  const unlockedUnits = useMemo(
+    () => filteredUnits.filter(hasUnitAccess),
     [filteredUnits]
   )
   const lockedUnits = useMemo(
-    () => filteredUnits.filter((u) => !u.is_enrolled),
+    () => filteredUnits.filter((u) => !hasUnitAccess(u)),
     [filteredUnits]
   )
 
@@ -223,11 +402,19 @@ export default function DashboardPage() {
             <div className="flex items-center gap-2 shrink-0">
               {verifyBanner.state === 'success' && verifyBanner.unitId && (
                 <Link
-                  to={`/units/${verifyBanner.unitId}`}
+                  to={
+                    verifyBanner.lessonId
+                      ? `/units/${verifyBanner.unitId}?lesson=${verifyBanner.lessonId}`
+                      : `/units/${verifyBanner.unitId}`
+                  }
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2B1B17]"
                 >
                   <Play className="h-3 w-3 fill-current" />
-                  <span>Open Unlocked Unit</span>
+                  <span>
+                    {verifyBanner.lessonId
+                      ? 'Watch Unlocked Recording'
+                      : 'Open Unlocked Unit'}
+                  </span>
                 </Link>
               )}
               {verifyBanner.state !== 'verifying' && (
@@ -267,22 +454,32 @@ export default function DashboardPage() {
 
         {/* Crisp Header + Compact Summary Strip */}
         <section className="space-y-5">
-          <div className="flex items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#3E2723] tracking-tight">
               Hi, {firstName}
             </h1>
-            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white border border-[#EFEBE9] px-3.5 py-1.5 text-xs font-medium text-[#5D4037]">
-              <CalendarClock className="h-3.5 w-3.5 text-[#8D6E63]" />
-              <span>{examSeries.label}</span>
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFreeAccessTarget({})}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#D7CCC8] px-3.5 py-1.5 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5] transition-colors cursor-pointer"
+              >
+                <HeartHandshake className="h-3.5 w-3.5 text-[#C59B6D]" />
+                <span>Request Free Access</span>
+              </button>
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white border border-[#EFEBE9] px-3.5 py-1.5 text-xs font-medium text-[#5D4037]">
+                <CalendarClock className="h-3.5 w-3.5 text-[#8D6E63]" />
+                <span>{examSeries.label}</span>
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3 sm:gap-4">
             <div className="rounded-2xl bg-white border border-[#EFEBE9] p-4 sm:p-5 flex items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] font-medium text-[#8D6E63]">Enrolled</p>
+                <p className="text-[11px] font-medium text-[#8D6E63]">Active Units</p>
                 <p className="font-serif text-2xl sm:text-3xl font-bold text-[#3E2723] mt-0.5">
-                  {totalEnrolled}
+                  {totalUnlockedUnits}
                   <span className="font-mono text-xs font-medium text-[#8D6E63] ml-1">
                     /{units.length || 9}
                   </span>
@@ -299,7 +496,7 @@ export default function DashboardPage() {
                 <p className="font-serif text-2xl sm:text-3xl font-bold text-[#3E2723] mt-0.5">
                   {completedLessonsTotal}
                   <span className="font-mono text-xs font-medium text-[#8D6E63] ml-1">
-                    /{enrolledLessonsTotal}
+                    /{unlockedLessonsTotal}
                   </span>
                 </p>
               </div>
@@ -308,9 +505,9 @@ export default function DashboardPage() {
 
             <div className="rounded-2xl bg-[#3E2723] text-white p-4 sm:p-5 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] font-medium text-[#D7CCC8]">Next Sitting</p>
+                <p className="text-[11px] font-medium text-[#D7CCC8]">Per Recording</p>
                 <p className="font-serif text-base sm:text-xl font-bold truncate mt-0.5">
-                  {examSeries.label}
+                  KES 100
                 </p>
               </div>
               <div className="hidden sm:flex h-10 w-10 rounded-xl bg-white/10 items-center justify-center text-[#FAF7F5] shrink-0">
@@ -412,7 +609,7 @@ export default function DashboardPage() {
           <div className="inline-flex rounded-full border border-[#EFEBE9] bg-white p-1 self-start">
             {[
               { id: 'all', label: 'All', count: units.length },
-              { id: 'enrolled', label: 'Enrolled', count: totalEnrolled },
+              { id: 'enrolled', label: 'Unlocked', count: totalUnlockedUnits },
               { id: 'locked', label: 'Locked', count: totalLocked },
             ].map((tab) => (
               <button
@@ -444,7 +641,7 @@ export default function DashboardPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search units…  (/)"
+              placeholder="Search units or recordings…  (/)"
               className="w-full rounded-full border border-[#EFEBE9] bg-white pl-10 pr-8 py-2 text-xs text-[#2B1B17] placeholder:text-[#8D6E63] focus:border-[#3E2723] focus:outline-none"
             />
             {search && (
@@ -462,25 +659,25 @@ export default function DashboardPage() {
 
         {/* Units Grids */}
         {isLoading ? (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[1, 2, 3, 4, 5, 6].map((n) => (
               <div
                 key={n}
-                className="h-60 rounded-2xl bg-white border border-[#EFEBE9] animate-pulse"
+                className="h-64 rounded-2xl bg-white border border-[#EFEBE9] animate-pulse"
               />
             ))}
           </div>
         ) : (
           <div className="space-y-8">
-            {/* Enrolled Units */}
-            {(filter === 'all' || filter === 'enrolled') && enrolledUnits.length > 0 && (
+            {/* Enrolled / Partially Unlocked Units */}
+            {(filter === 'all' || filter === 'enrolled') && unlockedUnits.length > 0 && (
               <section className="space-y-4">
                 <h2 className="font-serif text-xl font-bold text-[#3E2723]">
-                  Enrolled Units
+                  My Active Units
                 </h2>
 
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                  {enrolledUnits.map((unit) => {
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {unlockedUnits.map((unit) => {
                     const pct = unit.lesson_count
                       ? Math.round((unit.completed_lessons / unit.lesson_count) * 100)
                       : 0
@@ -494,29 +691,45 @@ export default function DashboardPage() {
                           enrolled
                           rightBadge={
                             <span className="rounded-full bg-white/15 backdrop-blur px-2.5 py-0.5 text-[10px] font-medium text-[#FAF7F5]">
-                              {unit.expires_at
-                                ? `Until ${formatShortDate(unit.expires_at)}`
-                                : 'Full Access'}
+                              {unit.is_enrolled
+                                ? unit.source === 'live_class' && unit.includes_recordings
+                                  ? 'Live Class + Recordings'
+                                  : unit.source === 'free_access'
+                                  ? 'Free Access'
+                                  : unit.expires_at
+                                  ? `Until ${formatShortDate(unit.expires_at)}`
+                                  : 'Full Access'
+                                : `${unit.unlocked_lessons}/${unit.lesson_count} unlocked`}
                             </span>
                           }
                         />
 
                         <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                          <div className="space-y-1.5">
-                            <h3 className="font-serif text-lg font-bold text-[#3E2723] leading-snug">
-                              {unit.title}
-                            </h3>
-                            <p className="text-xs text-[#6D4C41] line-clamp-2 leading-relaxed">
-                              {unit.description || unit.tagline}
-                            </p>
+                          <div className="space-y-3">
+                            <div className="space-y-1">
+                              <h3 className="font-serif text-lg font-bold text-[#3E2723] leading-snug">
+                                {unit.title}
+                              </h3>
+                              <p className="text-xs text-[#6D4C41] line-clamp-2 leading-relaxed">
+                                {unit.description || unit.tagline}
+                              </p>
+                            </div>
+
+                            {/* Collapsible Week 1, Week 2... Recordings */}
+                            <UnitWeeksList
+                              unit={unit}
+                              onUnlockLesson={(u, l) =>
+                                setCheckoutTarget({ unit: u, lesson: l })
+                              }
+                            />
                           </div>
 
-                          <div className="space-y-3">
+                          <div className="space-y-3 pt-1">
                             {/* Live Completion Progress Bar */}
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between text-[11px]">
                                 <span className="font-medium text-[#5D4037]">
-                                  {unit.completed_lessons}/{unit.lesson_count} lectures completed
+                                  {unit.completed_lessons}/{unit.lesson_count} completed
                                 </span>
                                 <span className="font-mono font-bold text-[#3E2723]">
                                   {pct}%
@@ -528,14 +741,6 @@ export default function DashboardPage() {
                                   style={{ width: `${pct}%` }}
                                 />
                               </div>
-                              {unit.total_duration_seconds > 0 && (
-                                <div className="flex items-center justify-end text-[11px] text-[#8D6E63]">
-                                  <span className="inline-flex items-center gap-1">
-                                    <Clock className="h-3 w-3" />
-                                    {formatDuration(unit.total_duration_seconds)} total
-                                  </span>
-                                </div>
-                              )}
                             </div>
 
                             <Link
@@ -543,7 +748,7 @@ export default function DashboardPage() {
                               className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#3E2723] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17] transition-colors"
                             >
                               <Play className="h-3.5 w-3.5 fill-current" />
-                              <span>{pct > 0 ? 'Continue Class' : 'Start Class'}</span>
+                              <span>{pct > 0 ? 'Continue Class' : 'Open Unit'}</span>
                             </Link>
                           </div>
                         </div>
@@ -554,14 +759,19 @@ export default function DashboardPage() {
               </section>
             )}
 
-            {/* Locked Units */}
+            {/* Available Units (Browse by Week & Unlock KES 100 Recordings) */}
             {(filter === 'all' || filter === 'locked') && lockedUnits.length > 0 && (
               <section className="space-y-4">
-                <h2 className="font-serif text-xl font-bold text-[#3E2723]">
-                  Available Units
-                </h2>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-serif text-xl font-bold text-[#3E2723]">
+                    Available Units
+                  </h2>
+                  <p className="text-xs text-[#8D6E63]">
+                    Unlock any class recording for <strong className="text-[#3E2723]">KES 100</strong> via M-PESA.
+                  </p>
+                </div>
 
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {lockedUnits.map((unit) => (
                     <article
                       key={unit.id}
@@ -569,47 +779,46 @@ export default function DashboardPage() {
                     >
                       <UnitVisualBanner
                         code={unit.code}
-                        rightBadge={
-                          <span className="rounded-full bg-white border border-[#EFEBE9] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#3E2723]">
-                            KES {Number(unit.price_kes).toLocaleString()}
-                          </span>
-                        }
                       />
 
                       <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                        <div className="space-y-1.5">
-                          <h3 className="font-serif text-lg font-bold text-[#3E2723] leading-snug">
-                            {unit.title}
-                          </h3>
-                          <p className="text-xs text-[#6D4C41] line-clamp-2 leading-relaxed">
-                            {unit.description || unit.tagline}
-                          </p>
+                        <div className="space-y-3">
+                          <div className="space-y-1">
+                            <h3 className="font-serif text-lg font-bold text-[#3E2723] leading-snug">
+                              {unit.title}
+                            </h3>
+                            <p className="text-xs text-[#6D4C41] line-clamp-2 leading-relaxed">
+                              {unit.description || unit.tagline}
+                            </p>
+                          </div>
+
+                          {/* Collapsible Week 1, Week 2... Recordings with KES 100 lock badges */}
+                          <UnitWeeksList
+                            unit={unit}
+                            onUnlockLesson={(u, l) =>
+                              setCheckoutTarget({ unit: u, lesson: l })
+                            }
+                          />
                         </div>
 
-                        <div className="space-y-3">
+                        <div className="space-y-3 pt-1">
                           <div className="flex items-center justify-between text-[11px] text-[#8D6E63]">
                             <span className="inline-flex items-center gap-1">
                               <Clock className="h-3 w-3" />
                               {unit.lesson_count}{' '}
-                              {unit.lesson_count === 1 ? 'class' : 'classes'}
+                              {unit.lesson_count === 1 ? 'recording' : 'recordings'}
                               {unit.total_duration_seconds > 0
                                 ? ` • ${formatDuration(unit.total_duration_seconds)}`
                                 : ''}
                             </span>
-                            <span className="inline-flex items-center gap-1 font-medium text-[#5D4037]">
-                              <FileText className="h-3 w-3" />
-                              PDFs
-                            </span>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => setCheckoutUnit(unit)}
-                            className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-[#3E2723] bg-white px-4 py-2.5 text-xs font-semibold text-[#3E2723] hover:bg-[#3E2723] hover:text-white transition-colors cursor-pointer"
+                          <Link
+                            to={`/units/${unit.id}`}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17] transition-colors"
                           >
-                            <Lock className="h-3.5 w-3.5" />
-                            <span>Unlock via M-PESA</span>
-                          </button>
+                            <span>Browse Recordings</span>
+                          </Link>
                         </div>
                       </div>
                     </article>
@@ -619,7 +828,7 @@ export default function DashboardPage() {
             )}
 
             {/* Empty State */}
-            {enrolledUnits.length === 0 && lockedUnits.length === 0 && (
+            {unlockedUnits.length === 0 && lockedUnits.length === 0 && (
               <div className="rounded-2xl bg-white border border-[#EFEBE9] p-6 flex items-center justify-between gap-4">
                 <p className="font-serif text-base font-bold text-[#3E2723]">
                   No units match your filter
@@ -636,14 +845,117 @@ export default function DashboardPage() {
                 </button>
               </div>
             )}
+
+            {/* My Free Access Requests Status List */}
+            <section className="rounded-3xl bg-white border border-[#EFEBE9] overflow-hidden shadow-2xs">
+              <div className="px-5 py-4 border-b border-[#EFEBE9] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-8 w-8 rounded-xl bg-[#FAF7F5] border border-[#EFEBE9] flex items-center justify-center text-[#3E2723]">
+                    <Inbox className="h-4 w-4 text-[#C59B6D]" />
+                  </div>
+                  <div>
+                    <h2 className="font-serif text-base font-bold text-[#3E2723]">
+                      My Free Access Requests
+                    </h2>
+                    <p className="text-[11px] text-[#8D6E63]">
+                      Track pending, approved, or rejected fee-waiver requests.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setFreeAccessTarget({})}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#3E2723] bg-white px-4 py-1.5 text-xs font-semibold text-[#3E2723] hover:bg-[#3E2723] hover:text-white transition-colors cursor-pointer"
+                >
+                  <HeartHandshake className="h-3.5 w-3.5" />
+                  <span>New Request</span>
+                </button>
+              </div>
+
+              {myAccessRequests.length === 0 ? (
+                <div className="px-5 py-5 text-xs text-[#8D6E63]">
+                  You haven&apos;t submitted any free-access requests yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#EFEBE9]">
+                  {myAccessRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {req.unit_code && (
+                            <span className="rounded-md bg-[#3E2723] px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
+                              {req.unit_code}
+                            </span>
+                          )}
+                          <span className="text-xs font-semibold text-[#3E2723] truncate">
+                            {req.lesson_title
+                              ? `Week ${req.week_number || 1} — ${req.lesson_title}`
+                              : req.unit_title || 'ATP Unit'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6D4C41] line-clamp-2">{req.reason}</p>
+                        <p className="text-[10px] text-[#8D6E63]">
+                          Submitted {formatShortDate(req.created_at)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                            req.status === 'approved'
+                              ? 'bg-[#3E2723] text-white'
+                              : req.status === 'rejected'
+                              ? 'bg-red-50 border border-red-200 text-red-700'
+                              : 'bg-[#FAF7F5] border border-[#C59B6D] text-[#3E2723]'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                        {req.status === 'approved' && req.unit_id && (
+                          <Link
+                            to={
+                              req.lesson_id
+                                ? `/units/${req.unit_id}?lesson=${req.lesson_id}`
+                                : `/units/${req.unit_id}`
+                            }
+                            className="inline-flex items-center gap-1 rounded-full bg-[#3E2723] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#2B1B17]"
+                          >
+                            <Play className="h-2.5 w-2.5 fill-current" />
+                            <span>Watch</span>
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
         )}
       </div>
 
-      {checkoutUnit && (
+      {checkoutTarget && (
         <MpesaCheckoutModal
-          unit={checkoutUnit}
-          onClose={() => setCheckoutUnit(null)}
+          unit={checkoutTarget.unit}
+          lesson={checkoutTarget.lesson || null}
+          onClose={() => setCheckoutTarget(null)}
+          onRequestFreeAccess={(u, l) => {
+            setCheckoutTarget(null)
+            setFreeAccessTarget({ unit: u, lesson: l })
+          }}
+        />
+      )}
+
+      {freeAccessTarget && (
+        <RequestFreeAccessModal
+          units={units}
+          initialUnit={freeAccessTarget.unit || null}
+          initialLesson={freeAccessTarget.lesson || null}
+          onClose={() => setFreeAccessTarget(null)}
         />
       )}
     </AppShell>

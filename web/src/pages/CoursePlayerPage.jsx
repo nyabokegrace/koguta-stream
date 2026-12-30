@@ -7,6 +7,7 @@ import {
   Circle,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   FileText,
   PanelRightClose,
   PanelRightOpen,
@@ -17,10 +18,13 @@ import {
   Video,
   ShieldCheck,
   AlertCircle,
+  CalendarDays,
+  HeartHandshake,
 } from 'lucide-react'
 import { ProgressRing } from '../components/AcademyGraphics'
 import NotesPreviewModal from '../components/NotesPreviewModal'
 import MpesaCheckoutModal from '../components/MpesaCheckoutModal'
+import RequestFreeAccessModal from '../components/RequestFreeAccessModal'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import api from '../lib/api'
@@ -47,7 +51,9 @@ export default function CoursePlayerPage() {
   const [videoError, setVideoError] = useState(false)
   const [infoTab, setInfoTab] = useState('overview') // 'overview' | 'authorities'
   const [notesModalOpen, setNotesModalOpen] = useState(false)
-  const [showUnlockModal, setShowUnlockModal] = useState(false)
+  const [checkoutTarget, setCheckoutTarget] = useState(null) // { unit, lesson?: lesson }
+  const [freeAccessTarget, setFreeAccessTarget] = useState(null) // { unit, lesson?: lesson }
+  const [collapsedWeeks, setCollapsedWeeks] = useState({})
 
   // Shift watermark across corners periodically
   useEffect(() => {
@@ -70,23 +76,18 @@ export default function CoursePlayerPage() {
     retry: false,
   })
 
-  // Fetch public catalog unit info as fallback when locked (403) so student can unlock via M-PESA right here
-  const { data: publicUnits = [] } = useQuery({
-    queryKey: ['public-units'],
-    queryFn: async () => {
-      const res = await api.get('/api/public/units')
-      return res.data.units || []
-    },
-    enabled: unitError?.response?.status === 403,
-  })
-
-  const lockedUnit = useMemo(
-    () => publicUnits.find((u) => u.id === unitId) || null,
-    [publicUnits, unitId]
-  )
-
   const unit = unitData?.unit
   const lessons = unitData?.lessons || []
+
+  const lessonsByWeek = useMemo(() => {
+    const groups = new Map()
+    lessons.forEach((lesson, idx) => {
+      const wk = Number(lesson.week_number) || 1
+      if (!groups.has(wk)) groups.set(wk, [])
+      groups.get(wk).push({ ...lesson, _order: idx + 1 })
+    })
+    return Array.from(groups.entries()).sort((a, b) => a[0] - b[0])
+  }, [lessons])
 
   useEffect(() => {
     if (!lessons.length) return
@@ -96,10 +97,14 @@ export default function CoursePlayerPage() {
       return
     }
     if (!activeLessonId || !lessons.some((l) => l.id === activeLessonId)) {
-      const nextUnfinished = lessons.find((l) => !l.completed) || lessons[0]
-      setActiveLessonId(nextUnfinished.id)
+      const nextUnlockedUnfinished = lessons.find(
+        (l) => (l.is_unlocked || isAdmin) && !l.completed
+      )
+      const firstUnlocked = lessons.find((l) => l.is_unlocked || isAdmin)
+      const fallback = nextUnlockedUnfinished || firstUnlocked || lessons[0]
+      setActiveLessonId(fallback.id)
     }
-  }, [lessons, activeLessonId, searchParams])
+  }, [lessons, activeLessonId, searchParams, isAdmin])
 
   useEffect(() => {
     setVideoError(false)
@@ -110,6 +115,9 @@ export default function CoursePlayerPage() {
     [lessons, activeLessonId]
   )
   const activeLesson = activeIndex >= 0 ? lessons[activeIndex] : null
+  const activeLessonUnlocked = Boolean(
+    activeLesson && (activeLesson.is_unlocked || unit?.is_enrolled || isAdmin)
+  )
   const prevLesson = activeIndex > 0 ? lessons[activeIndex - 1] : null
   const nextLesson =
     activeIndex >= 0 && activeIndex < lessons.length - 1
@@ -130,6 +138,13 @@ export default function CoursePlayerPage() {
     enabled: Boolean(activeLessonId && unit),
     retry: false,
   })
+
+  const isPlayEnrollmentLocked =
+    playError?.response?.status === 403 &&
+    playError?.response?.data?.code === 'ENROLLMENT_REQUIRED'
+  const showLockedPrompt = Boolean(
+    activeLesson && (isPlayEnrollmentLocked || (!activeLessonUnlocked && !playData))
+  )
 
   useEffect(() => {
     if (playData?.lesson?.id) {
@@ -160,71 +175,23 @@ export default function CoursePlayerPage() {
     },
   })
 
-  const selectLesson = (lessonId) => {
-    setActiveLessonId(lessonId)
-    setSearchParams({ lesson: lessonId }, { replace: true })
+  const selectLesson = (lesson) => {
+    const id = typeof lesson === 'string' ? lesson : lesson.id
+    setActiveLessonId(id)
+    setSearchParams({ lesson: id }, { replace: true })
+  }
+
+  const toggleWeek = (wk) => {
+    setCollapsedWeeks((prev) => ({ ...prev, [wk]: !prev[wk] }))
   }
 
   const completedCount = lessons.filter((l) => l.completed).length
+  const unlockedCount = lessons.filter(
+    (l) => l.is_unlocked || unit?.is_enrolled || isAdmin
+  ).length
   const progressPct = lessons.length
     ? Math.round((completedCount / lessons.length) * 100)
     : 0
-
-  if (unitError?.response?.status === 403) {
-    return (
-      <div className="min-h-screen bg-[#FAF7F5] flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-3xl bg-white border border-[#EFEBE9] shadow-sm p-8 text-center space-y-4">
-          <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FAF7F5] border border-[#EFEBE9] text-[#3E2723] flex items-center justify-center">
-            <Lock className="h-5 w-5" />
-          </div>
-          <div>
-            {lockedUnit && (
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#8D6E63]">
-                {lockedUnit.code}
-              </p>
-            )}
-            <h1 className="font-serif text-2xl font-bold text-[#3E2723] mt-0.5">
-              {lockedUnit ? lockedUnit.title : 'Unit Locked'}
-            </h1>
-          </div>
-          <p className="text-xs sm:text-sm text-[#6D4C41] leading-relaxed">
-            {lockedUnit
-              ? `Unlock 180-day access to all ${lockedUnit.lesson_count} lectures and PDF revision notes for KES ${Number(lockedUnit.price_kes).toLocaleString()} via M-PESA.`
-              : 'You do not currently have active access to this ATP unit. Unlock it via M-PESA on your dashboard.'}
-          </p>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
-            {lockedUnit && (
-              <button
-                type="button"
-                onClick={() => setShowUnlockModal(true)}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#3E2723] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17] cursor-pointer"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>Unlock via M-PESA</span>
-              </button>
-            )}
-            <Link
-              to="/dashboard"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full border border-[#D7CCC8] bg-white px-5 py-2.5 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Dashboard</span>
-            </Link>
-          </div>
-        </div>
-
-        {showUnlockModal && lockedUnit && (
-          <MpesaCheckoutModal
-            unit={lockedUnit}
-            onClose={() => {
-              setShowUnlockModal(false)
-              queryClient.invalidateQueries({ queryKey: ['unit-lessons'] })
-            }}
-          />
-        )}
-      </div>
-    )
-  }
 
   if (unitLoading) {
     return (
@@ -311,8 +278,10 @@ export default function CoursePlayerPage() {
 
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden sm:flex items-center gap-2 text-xs text-[#8D6E63] mr-1">
-            <span className="font-mono font-semibold text-[#3E2723]">{progressPct}%</span>
-            <span>complete</span>
+            <span className="font-mono font-semibold text-[#3E2723]">
+              {unlockedCount}/{lessons.length}
+            </span>
+            <span>unlocked</span>
           </div>
           <button
             type="button"
@@ -345,9 +314,16 @@ export default function CoursePlayerPage() {
               {activeLesson && (
                 <div className="flex items-center justify-between gap-2 text-[11px] text-[#D7CCC8]">
                   <span className="inline-flex items-center gap-1.5 font-mono">
-                    <Video className="h-3 w-3 text-[#C59B6D]" />
+                    {activeLessonUnlocked ? (
+                      <Video className="h-3 w-3 text-[#C59B6D]" />
+                    ) : (
+                      <Lock className="h-3 w-3 text-[#C59B6D]" />
+                    )}
                     <span className="text-[#FAF7F5]">
-                      {youtubeEmbedUrl
+                      Week {activeLesson.week_number || 1} &bull;{' '}
+                      {!activeLessonUnlocked
+                        ? `Locked Recording (KES ${Number(activeLesson.price_kes ?? 100).toLocaleString()})`
+                        : youtubeEmbedUrl
                         ? 'YouTube Unlisted Stream'
                         : 'Protected Lecture Stream'}
                     </span>
@@ -363,12 +339,77 @@ export default function CoursePlayerPage() {
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-[#D7CCC8] p-6">
                     <PlayCircle className="h-10 w-10 mb-2 opacity-60" />
                     <p className="font-serif text-base font-semibold text-white">
-                      No lectures yet
+                      No recordings published in this unit yet
                     </p>
                   </div>
                 ) : playLoading ? (
                   <div className="absolute inset-0 flex items-center justify-center">
                     <Loader2 className="h-8 w-8 animate-spin text-white" />
+                  </div>
+                ) : showLockedPrompt ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#231714] text-white space-y-4">
+                    <img
+                      src="/images/lecture-poster.jpg"
+                      alt=""
+                      className="absolute inset-0 w-full h-full object-cover opacity-20"
+                    />
+                    <div className="relative z-10 max-w-md space-y-3">
+                      <div className="mx-auto h-12 w-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-[#C59B6D]">
+                        <Lock className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <span className="font-mono text-[11px] uppercase tracking-wider text-[#C59B6D]">
+                          {unit?.code} &bull; Week {activeLesson.week_number || 1}
+                        </span>
+                        <h3 className="font-serif text-lg sm:text-xl font-bold text-white mt-0.5">
+                          {activeLesson.title}
+                        </h3>
+                        {activeLesson.topic && (
+                          <p className="text-xs text-[#D7CCC8] mt-0.5">{activeLesson.topic}</p>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#D7CCC8] leading-relaxed">
+                        Unlock this recording for{' '}
+                        <strong className="text-white">
+                          KES{' '}
+                          {Number(
+                            playError?.response?.data?.price_kes ??
+                              activeLesson.price_kes ??
+                              100
+                          ).toLocaleString()}
+                        </strong>{' '}
+                        via M-PESA, submit an M-PESA code, or request free access.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCheckoutTarget({ unit, lesson: activeLesson })
+                          }
+                          className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-bold text-[#231714] hover:bg-[#FAF7F5] transition-colors cursor-pointer"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>
+                            Unlock Recording — KES{' '}
+                            {Number(
+                              playError?.response?.data?.price_kes ??
+                                activeLesson.price_kes ??
+                                100
+                            ).toLocaleString()}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFreeAccessTarget({ unit, lesson: activeLesson })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#C59B6D]/50 bg-[#231714]/70 px-4 py-2 text-xs font-semibold text-[#FAF7F5] hover:bg-white/15 transition-colors cursor-pointer"
+                        >
+                          <HeartHandshake className="h-3.5 w-3.5 text-[#C59B6D]" />
+                          <span>Request Free Access</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 ) : playError ? (
                   <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#231714] text-white space-y-3">
@@ -379,7 +420,7 @@ export default function CoursePlayerPage() {
                     )}
                     <p className="font-serif text-base font-bold">
                       {playError.response?.status === 403
-                        ? 'Enrollment required to play this lecture'
+                        ? 'Unlock this recording to watch'
                         : 'Playback unavailable'}
                     </p>
                     <p className="text-xs text-[#D7CCC8] max-w-md">
@@ -387,13 +428,25 @@ export default function CoursePlayerPage() {
                         playError.message ||
                         'Could not verify playback access.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => refetchPlay()}
-                      className="rounded-full bg-white/15 hover:bg-white/25 px-4 py-1.5 text-xs font-semibold cursor-pointer"
-                    >
-                      Retry Playback
-                    </button>
+                    {playError.response?.status === 403 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCheckoutTarget({ unit, lesson: activeLesson })
+                        }
+                        className="rounded-full bg-white px-5 py-2 text-xs font-bold text-[#231714] hover:bg-[#FAF7F5] cursor-pointer"
+                      >
+                        Unlock for KES {Number(activeLesson.price_kes ?? 100).toLocaleString()}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => refetchPlay()}
+                        className="rounded-full bg-white/15 hover:bg-white/25 px-4 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        Retry Playback
+                      </button>
+                    )}
                   </div>
                 ) : youtubeEmbedUrl ? (
                   <iframe
@@ -441,7 +494,7 @@ export default function CoursePlayerPage() {
                 )}
 
                 {/* Subtle Moving Student Watermark (Full Name • Email) */}
-                {activeLesson && (
+                {activeLesson && playData && !showLockedPrompt && (
                   <div
                     className={`pointer-events-none select-none absolute z-20 transition-all duration-1000 ease-in-out ${WATERMARK_CORNERS[watermarkCornerIdx]}`}
                     aria-hidden="true"
@@ -464,17 +517,21 @@ export default function CoursePlayerPage() {
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#8D6E63]">
+                    <span className="rounded-md bg-[#FAF7F5] border border-[#D7CCC8] px-2 py-0.5 text-[10px] font-semibold text-[#3E2723]">
+                      Week {activeLesson.week_number || 1}
+                    </span>
                     <span>
                       Lecture {String(activeIndex + 1).padStart(2, '0')} of{' '}
                       {String(lessons.length).padStart(2, '0')}
                     </span>
                     <span>&bull;</span>
                     <span>{formatDuration(activeLesson.duration_seconds)}</span>
-                    {activeLesson.is_uploaded && (
+                    {!activeLessonUnlocked && (
                       <>
                         <span>&bull;</span>
-                        <span className="rounded-full bg-[#FAF7F5] border border-[#D7CCC8] px-2 py-0.5 text-[10px] font-semibold text-[#3E2723]">
-                          New Upload
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#3E2723] px-2 py-0.5 text-[10px] font-semibold text-white">
+                          <Lock className="h-2.5 w-2.5" />
+                          KES {Number(activeLesson.price_kes ?? 100).toLocaleString()}
                         </span>
                       </>
                     )}
@@ -482,42 +539,52 @@ export default function CoursePlayerPage() {
                   <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#3E2723] leading-snug">
                     {activeLesson.title}
                   </h2>
+                  {activeLesson.topic && (
+                    <p className="text-xs font-medium text-[#5D4037]">
+                      Topic: {activeLesson.topic}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={progressMutation.isPending}
-                    onClick={() =>
-                      progressMutation.mutate({
-                        lessonId: activeLesson.id,
-                        completed: !activeLesson.completed,
-                      })
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                      activeLesson.completed
-                        ? 'bg-[#3E2723] text-white'
-                        : 'border border-[#3E2723] bg-white text-[#3E2723] hover:bg-[#FAF7F5]'
-                    }`}
-                  >
-                    {activeLesson.completed ? (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <Circle className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {activeLesson.completed ? 'Completed' : 'Mark as Completed'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setNotesModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#5D4037] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3E2723] transition-colors cursor-pointer"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>PDF Revision Notes</span>
-                  </button>
+                  {activeLessonUnlocked ? (
+                    <button
+                      type="button"
+                      disabled={progressMutation.isPending}
+                      onClick={() =>
+                        progressMutation.mutate({
+                          lessonId: activeLesson.id,
+                          completed: !activeLesson.completed,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        activeLesson.completed
+                          ? 'bg-[#3E2723] text-white'
+                          : 'border border-[#3E2723] bg-white text-[#3E2723] hover:bg-[#FAF7F5]'
+                      }`}
+                    >
+                      {activeLesson.completed ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {activeLesson.completed ? 'Completed' : 'Mark as Completed'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutTarget({ unit, lesson: activeLesson })}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#2B1B17] transition-colors cursor-pointer"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>
+                        Unlock via M-PESA (KES{' '}
+                        {Number(activeLesson.price_kes ?? 100).toLocaleString()})
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -552,9 +619,10 @@ export default function CoursePlayerPage() {
 
                 <div className="p-5 text-sm text-[#5D4037] leading-relaxed">
                   {infoTab === 'overview'
-                    ? activeLesson.description
+                    ? activeLesson.description ||
+                      'Structured Kenya School of Law Bar Examination class recording.'
                     : activeLesson.key_authorities ||
-                      'Key Kenyan statutory sections & Superior Court cases cited in the PDF notes.'}
+                      'Key Kenyan statutory sections & Superior Court cases cited in this lecture.'}
                 </div>
               </div>
 
@@ -563,7 +631,7 @@ export default function CoursePlayerPage() {
                 <button
                   type="button"
                   disabled={!prevLesson}
-                  onClick={() => prevLesson && selectLesson(prevLesson.id)}
+                  onClick={() => prevLesson && selectLesson(prevLesson)}
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#D7CCC8] bg-white px-4 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#FAF7F5] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -573,7 +641,7 @@ export default function CoursePlayerPage() {
                 <button
                   type="button"
                   disabled={!nextLesson}
-                  onClick={() => nextLesson && selectLesson(nextLesson.id)}
+                  onClick={() => nextLesson && selectLesson(nextLesson)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-[#3E2723] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2B1B17] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <span>Next Lecture</span>
@@ -584,9 +652,9 @@ export default function CoursePlayerPage() {
           )}
         </div>
 
-        {/* Right Syllabus Sidebar */}
+        {/* Right Syllabus Sidebar — Grouped by Collapsible Week Headers */}
         {sidebarOpen && (
-          <aside className="w-full lg:w-86 shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-[#EFEBE9] flex flex-col lg:max-h-[calc(100vh-3.5rem)] lg:sticky lg:top-14">
+          <aside className="w-full lg:w-90 shrink-0 bg-white border-t lg:border-t-0 lg:border-l border-[#EFEBE9] flex flex-col lg:max-h-[calc(100vh-3.5rem)] lg:sticky lg:top-14">
             <div className="p-5 border-b border-[#EFEBE9] space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -594,7 +662,7 @@ export default function CoursePlayerPage() {
                     Unit Syllabus
                   </h2>
                   <p className="font-mono text-[11px] text-[#8D6E63] mt-0.5">
-                    {completedCount}/{lessons.length} lectures completed
+                    {unlockedCount}/{lessons.length} unlocked &bull; {completedCount} completed
                   </p>
                 </div>
                 <ProgressRing value={progressPct} size={42} strokeWidth={3.5} />
@@ -608,54 +676,126 @@ export default function CoursePlayerPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-[#EFEBE9]">
-              {lessons.map((lesson, idx) => {
-                const isActive = lesson.id === activeLessonId
-                return (
-                  <button
-                    key={lesson.id}
-                    type="button"
-                    onClick={() => selectLesson(lesson.id)}
-                    className={`w-full text-left px-5 py-3.5 flex items-start gap-3 transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#FAF7F5] border-l-4 border-l-[#3E2723]'
-                        : 'hover:bg-[#FAF7F5]/60 border-l-4 border-l-transparent'
-                    }`}
-                  >
-                    <div className="mt-0.5 shrink-0">
-                      {lesson.completed ? (
-                        <CheckCircle2 className="h-4 w-4 text-[#3E2723]" />
-                      ) : isActive ? (
-                        <PlayCircle className="h-4 w-4 text-[#C59B6D]" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-[#D7CCC8]" />
-                      )}
-                    </div>
+              {lessonsByWeek.map(([wk, weekLessons]) => {
+                const isCollapsed = Boolean(collapsedWeeks[wk])
+                const weekUnlockedCount = weekLessons.filter(
+                  (l) => l.is_unlocked || unit?.is_enrolled || isAdmin
+                ).length
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10px] font-semibold text-[#8D6E63]">
-                          {String(idx + 1).padStart(2, '0')}
-                          {lesson.videoProvider === 'youtube' || lesson.video_provider === 'youtube'
-                            ? ' • YOUTUBE'
-                            : lesson.is_local_blob
-                            ? ' • LOCAL'
-                            : ''}
-                        </span>
-                        <span className="font-mono text-[10px] text-[#8D6E63]">
-                          {formatDuration(lesson.duration_seconds)}
+                return (
+                  <div key={wk}>
+                    <button
+                      type="button"
+                      onClick={() => toggleWeek(wk)}
+                      className="w-full px-4 py-2.5 bg-[#FAF7F5] hover:bg-[#EFEBE9]/70 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isCollapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5 text-[#8D6E63] shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 text-[#3E2723] shrink-0" />
+                        )}
+                        <CalendarDays className="h-3.5 w-3.5 text-[#C59B6D] shrink-0" />
+                        <span className="font-serif text-xs font-bold text-[#3E2723]">
+                          Week {wk}
                         </span>
                       </div>
-                      <p
-                        className={`text-xs mt-0.5 leading-snug ${
-                          isActive
-                            ? 'font-bold text-[#3E2723]'
-                            : 'font-medium text-[#5D4037]'
-                        }`}
-                      >
-                        {lesson.title}
-                      </p>
-                    </div>
-                  </button>
+                      <span className="font-mono text-[10px] text-[#8D6E63]">
+                        {weekUnlockedCount}/{weekLessons.length} unlocked
+                      </span>
+                    </button>
+
+                    {!isCollapsed && (
+                      <div className="divide-y divide-[#EFEBE9]">
+                        {weekLessons.map((lesson) => {
+                          const isActive = lesson.id === activeLessonId
+                          const unlocked = Boolean(
+                            lesson.is_unlocked || unit?.is_enrolled || isAdmin
+                          )
+                          const priceKes = Number(lesson.price_kes ?? 100)
+
+                          return (
+                            <div
+                              key={lesson.id}
+                              onClick={() => {
+                                selectLesson(lesson)
+                                if (!unlocked) {
+                                  setCheckoutTarget({ unit, lesson })
+                                }
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  selectLesson(lesson)
+                                  if (!unlocked) {
+                                    setCheckoutTarget({ unit, lesson })
+                                  }
+                                }
+                              }}
+                              className={`w-full text-left px-4 py-3 flex items-start gap-2.5 transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-[#FAF7F5] border-l-4 border-l-[#3E2723]'
+                                  : 'hover:bg-[#FAF7F5]/60 border-l-4 border-l-transparent'
+                              }`}
+                            >
+                              <div className="mt-0.5 shrink-0">
+                                {!unlocked ? (
+                                  <Lock className="h-4 w-4 text-[#8D6E63]" />
+                                ) : lesson.completed ? (
+                                  <CheckCircle2 className="h-4 w-4 text-[#3E2723]" />
+                                ) : isActive ? (
+                                  <PlayCircle className="h-4 w-4 text-[#C59B6D]" />
+                                ) : (
+                                  <Circle className="h-4 w-4 text-[#D7CCC8]" />
+                                )}
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-[10px] font-semibold text-[#8D6E63]">
+                                    {String(lesson._order).padStart(2, '0')} &bull;{' '}
+                                    {formatDuration(lesson.duration_seconds)}
+                                  </span>
+                                  {!unlocked && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        selectLesson(lesson)
+                                        setCheckoutTarget({ unit, lesson })
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-full bg-[#3E2723] px-2 py-0.5 font-mono text-[10px] font-semibold text-white hover:bg-[#2B1B17] cursor-pointer shrink-0"
+                                    >
+                                      <Lock className="h-2.5 w-2.5" />
+                                      <span>KES {priceKes.toLocaleString()}</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <p
+                                  className={`text-xs mt-0.5 leading-snug ${
+                                    isActive
+                                      ? 'font-bold text-[#3E2723]'
+                                      : unlocked
+                                      ? 'font-medium text-[#5D4037]'
+                                      : 'font-medium text-[#8D6E63]'
+                                  }`}
+                                >
+                                  {lesson.title}
+                                </p>
+                                {lesson.topic && (
+                                  <p className="text-[10px] text-[#8D6E63] truncate mt-0.5">
+                                    {lesson.topic}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )
               })}
             </div>
@@ -664,7 +804,7 @@ export default function CoursePlayerPage() {
       </div>
 
       {/* PDF Revision Notes Preview & Download Modal */}
-      {notesModalOpen && activeLesson && (
+      {notesModalOpen && activeLesson && activeLessonUnlocked && (
         <NotesPreviewModal
           unit={unit}
           lesson={activeLesson}
@@ -676,6 +816,33 @@ export default function CoursePlayerPage() {
               variant: 'success',
             })
           }
+        />
+      )}
+
+      {/* Paystack M-PESA Checkout Modal (Single Recording KES 100 or Full Unit) */}
+      {checkoutTarget && (
+        <MpesaCheckoutModal
+          unit={checkoutTarget.unit}
+          lesson={checkoutTarget.lesson || null}
+          onClose={() => setCheckoutTarget(null)}
+          onUnlocked={() => {
+            queryClient.invalidateQueries({ queryKey: ['unit-lessons'] })
+            queryClient.invalidateQueries({ queryKey: ['lesson-play'] })
+          }}
+          onRequestFreeAccess={(u, l) => {
+            setCheckoutTarget(null)
+            setFreeAccessTarget({ unit: u, lesson: l })
+          }}
+        />
+      )}
+
+      {/* Request Free Access Modal */}
+      {freeAccessTarget && (
+        <RequestFreeAccessModal
+          units={unit ? [{ ...unit, lessons }] : []}
+          initialUnit={freeAccessTarget.unit || unit}
+          initialLesson={freeAccessTarget.lesson || null}
+          onClose={() => setFreeAccessTarget(null)}
         />
       )}
     </div>
